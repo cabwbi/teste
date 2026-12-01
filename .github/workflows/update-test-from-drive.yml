@@ -170,6 +170,24 @@ jobs:
                   source = source.replace('import xlrd\n', 'import xlrd\n\n' + helper + '\n', 1)
                   path.write_text(source, encoding='utf-8')
                   print('Proteção aplicada para datas XLS inválidas.')
+          # Unificar identificadores XLS com os geradores complementares.
+          import ast
+          tree = ast.parse(source)
+          funcs = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'text']
+          if len(funcs) != 1:
+              raise SystemExit('Funcao text do gerador principal nao encontrada de forma unica.')
+          node = funcs[0]
+          lines = source.splitlines(keepends=True)
+          lines[node.end_lineno:node.end_lineno] = [
+              '\n',
+              '_original_text = text\n',
+              'def text(v):\n',
+              '    s = _original_text(v).lstrip("\\x27")\n',
+              '    return s[:-2] if re.fullmatch(r"-?\\d+\\.0", s) else s\n',
+              '\n',
+          ]
+          source = ''.join(lines)
+          ast.parse(source)
           # O gerador compactado usa cols/p, e nao columns/path.
           old = '        rows,stamp=workbook_rows(p,header_row);cols=set(rows[0]) if rows else set();absent=sorted(required-cols)'
           replacement = '\n'.join([
@@ -199,6 +217,13 @@ jobs:
           path.write_text(source, encoding='utf-8')
           PY
           python -m py_compile /tmp/siscabw-generate.py
+          python - <<'PY'
+          import runpy
+          normalize = runpy.run_path('/tmp/siscabw-generate.py')['text']
+          for raw, expected in [(224225.0,'224225'),('224225.0','224225'),(224225,'224225'),('00224225','00224225'),('26T000171','26T000171'),('021/CABW/2022','021/CABW/2022'),(None,'')]:
+              assert normalize(raw) == expected, (raw, normalize(raw), expected)
+          print('Normalizacao de identificadores XLS validada.')
+          PY
 
       - name: Atualizar dados primarios do pacote de teste
         id: generate
