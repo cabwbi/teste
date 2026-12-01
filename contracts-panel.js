@@ -220,22 +220,58 @@ function occurrenceAccessibilityStyles(){return `<style>
 @media(max-width:1000px){.occurrence-item{grid-template-columns:1fr}.occurrence-item time{justify-self:start}}
 @media print{.occurrence-item p{font-size:11.5px}.occurrence-item time,.occurrence-open-month h4,.occurrence-details summary,.occurrence-month-group h4{font-size:10.5px}.occurrence-item small,.occurrence-empty{font-size:9.5px}}
 </style>`;}
-function activeMonthsInYearForRows(rows, year){
-  const generatedAt=parseIsoDate(root.meta&&root.meta.geradoEm); const referenceDate=generatedAt||new Date(); const y=Number(year);
-  const yearStart=new Date(y,0,1); const naturalYearEnd=new Date(y,11,31);
-  const cutoff=(y===referenceDate.getFullYear())? new Date(y,referenceDate.getMonth(),referenceDate.getDate()) : naturalYearEnd;
-  const months=new Set();
-  (rows||[]).forEach(r=>{
-    const start=parseIsoDate(r.dataInicio)||yearStart;
-    const end=parseIsoDate(r.dataFinal)||cutoff;
-    const s=start>yearStart?start:yearStart;
-    const e=end<cutoff?end:cutoff;
-    if(e>=s){for(let m=s.getMonth();m<=e.getMonth();m++) months.add(m);}
-  });
-  return Math.max(1, months.size || (rows&&rows.length?1:1));
+// Exposição mensal proporcional aos dias de vigência, somente meses encerrados.
+function averageReference(){return parseIsoDate(root.meta&&root.meta.geradoEm)||new Date();}
+function contractAverageInterval(r,year){
+  const ref=averageReference(), y=Number(year);
+  if(!Number.isInteger(y)||y>ref.getFullYear())return null;
+  const signed=parseIsoDate(r.dataAssinatura)||parseIsoDate(r.dataInicio);
+  if(!signed)return null;
+  const day=d=>Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000;
+  const start=Math.max(day(signed),Date.UTC(y,0,1)/86400000);
+  const cutoff=y===ref.getFullYear()?Date.UTC(y,ref.getMonth(),1)/86400000:Date.UTC(y+1,0,1)/86400000;
+  const endDate=parseIsoDate(r.dataFinal);
+  const end=Math.min(cutoff,endDate?day(endDate)+1:cutoff);
+  return end>start?{start,end}:null;
 }
-function monthlyInvoiceForRows(rows){const meta=root.invoiceMonthlyMeta||{}; const map=root.invoiceMonthlyByContract||{}; const detailMap=root.invoiceMonthlyDetailsByContract||{}; const cur=Array(12).fill(0), prev=Array(12).fill(0); const curDetails=Array.from({length:12},()=>[]), prevDetails=Array.from({length:12},()=>[]); rows.forEach(r=>{const key=String(r.contrato||'').trim(); const rec=map[key]; if(rec){(rec.current||[]).forEach((v,i)=>cur[i]+=Number(v||0)); (rec.previous||[]).forEach((v,i)=>prev[i]+=Number(v||0));} const det=detailMap[key]; if(det){(det.current||[]).forEach((items,i)=>(items||[]).forEach(x=>curDetails[i].push(x))); (det.previous||[]).forEach((items,i)=>(items||[]).forEach(x=>prevDetails[i].push(x)));}}); return {current:cur, previous:prev, currentDetails:curDetails, previousDetails:prevDetails, currentYear:meta.currentYear||new Date().getFullYear(), previousYear:meta.previousYear||((meta.currentYear||new Date().getFullYear())-1)};}
-function drawInvoiceMonthlyChart(rows){const sec=ensureInvoiceMonthlySection(); if(!sec)return; const el=$('#contractsInvoiceMonthlyChart'); if(!el)return; const months=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']; const d=monthlyInvoiceForRows(rows); const currentHover=d.currentDetails.map(invoiceDetailLabel); const previousHover=d.previousDetails.map(invoiceDetailLabel); const currentText=d.current.map(v=>Math.abs(Number(v||0))>0.005?money(v):''); const denomCurrent=activeMonthsInYearForRows(rows,d.currentYear); const denomPrevious=activeMonthsInYearForRows(rows,d.previousYear); const avgCurrent=d.current.reduce((a,b)=>a+Number(b||0),0)/denomCurrent; const avgPrevious=d.previous.reduce((a,b)=>a+Number(b||0),0)/denomPrevious; let avgBox=document.getElementById('contractsInvoiceAverageBox'); if(avgBox){avgBox.style.cssText='position:absolute;right:26px;top:58px;z-index:5;width:220px;border:1px solid #d9e2ef;border-radius:14px;background:rgba(248,251,255,.96);padding:12px 14px;color:#001f55;box-shadow:0 8px 22px rgba(0,31,85,.10);pointer-events:none'; avgBox.innerHTML='<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#52627a;margin-bottom:7px">Média mensal faturada</div><div style="margin-bottom:8px"><span style="display:block;font-size:11px;color:#52627a">'+d.currentYear+' · '+denomCurrent+' mês(es)</span><strong style="font-size:17px;color:#001f55">'+money(avgCurrent)+'</strong></div><div><span style="display:block;font-size:11px;color:#52627a">'+d.previousYear+' · '+denomPrevious+' mês(es)</span><strong style="font-size:17px;color:#6b7280">'+money(avgPrevious)+'</strong></div>';} if(window.Plotly){Plotly.newPlot(el,[{type:'scatter',mode:'lines+markers+text',name:String(d.currentYear),x:months,y:d.current,text:currentText,textposition:'top center',textfont:{color:'#001f55',size:11},cliponaxis:false,customdata:currentHover,line:{color:'#001f55',width:4},marker:{color:'#001f55',size:7},hovertemplate:'%{x}<br>'+d.currentYear+': US$ %{y:,.2f}<br><b>Faturas</b><br>%{customdata}<extra></extra>'},{type:'scatter',mode:'lines+markers',name:String(d.previousYear),x:months,y:d.previous,customdata:previousHover,line:{color:'#8d96a6',width:3},marker:{color:'#8d96a6',size:6},hovertemplate:'%{x}<br>'+d.previousYear+': US$ %{y:,.2f}<br><b>Faturas</b><br>%{customdata}<extra></extra>'}],{height:430,margin:{l:80,r:230,t:48,b:55},yaxis:{title:'US$',autorange:true},xaxis:{type:'category',categoryorder:'array',categoryarray:months},legend:{orientation:'h',x:0,y:1.14},hovermode:'closest'},{displayModeBar:false,responsive:true}); setTimeout(()=>{try{Plotly.Plots.resize(el)}catch(e){}},80);}else{el.innerHTML='<p>Plotly não carregado.</p>';}}
+function periodAverage(source,period){
+  const year=Number(period==='current'?source.currentYear:source.previousYear);
+  const rows=source.contractRows||[];
+  const intervals=rows.map(r=>({r,interval:contractAverageInterval(r,year)})).filter(x=>x.interval);
+  const monthNames=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+  const dayMs=86400000;
+  let months=0,total=0,first=null,last=null;
+  for(let m=0;m<12;m++){
+    const a=Date.UTC(year,m,1)/dayMs,b=Date.UTC(year,m+1,1)/dayMs;
+    const portions=intervals.map(x=>[Math.max(a,x.interval.start),Math.min(b,x.interval.end)]).filter(x=>x[1]>x[0]).sort((x,y)=>x[0]-y[0]);
+    let covered=0,edge=a;
+    for(const [lo,hi] of portions){covered+=Math.max(0,hi-Math.max(lo,edge));edge=Math.max(edge,hi);}
+    if(covered<=0)continue;
+    months+=covered/(b-a);
+    if(first===null)first=portions[0][0];
+    last=Math.max(...portions.map(x=>x[1]))-1;
+    for(const {r,interval} of intervals){
+      const lo=Math.max(a,interval.start),hi=Math.min(b,interval.end);
+      if(hi<=lo)continue;
+      const data=rows.length===1?source:monthlyDataForOm(monthlyInvoiceForRows([r]),source.omCode||'ALL');
+      const value=Number((data[period]||[])[m]||0);
+      const items=(data[period+'Details']||[])[m]||[];
+      if(lo===a&&hi===b||!items.length){total+=value;continue;}
+      total+=items.reduce((sum,item)=>{
+        const dt=parseIsoDate(item.data);
+        const d=dt?Date.UTC(dt.getFullYear(),dt.getMonth(),dt.getDate())/dayMs:NaN;
+        return sum+(d>=lo&&d<hi?Number(item.valor||0):0);
+      },0);
+    }
+  }
+  const fmt=n=>{const d=new Date(n*dayMs);return String(d.getUTCDate()).padStart(2,'0')+'/'+monthNames[d.getUTCMonth()]+'/'+d.getUTCFullYear();};
+  return {year,months,total,average:months?total/months:0,period:months?fmt(first)+' a '+fmt(last):'Sem período contratual encerrado em '+year};
+}
+function activeMonthsInYearForRows(rows,year){
+  return periodAverage({contractRows:rows,currentYear:year,current:[],currentDetails:[]},'current').months;
+}
+function monthlyInvoiceForRows(rows){const meta=root.invoiceMonthlyMeta||{}; const map=root.invoiceMonthlyByContract||{}; const detailMap=root.invoiceMonthlyDetailsByContract||{}; const cur=Array(12).fill(0), prev=Array(12).fill(0); const curDetails=Array.from({length:12},()=>[]), prevDetails=Array.from({length:12},()=>[]); rows.forEach(r=>{const key=String(r.contrato||'').trim(); const rec=map[key]; if(rec){(rec.current||[]).forEach((v,i)=>cur[i]+=Number(v||0)); (rec.previous||[]).forEach((v,i)=>prev[i]+=Number(v||0));} const det=detailMap[key]; if(det){(det.current||[]).forEach((items,i)=>(items||[]).forEach(x=>curDetails[i].push(x))); (det.previous||[]).forEach((items,i)=>(items||[]).forEach(x=>prevDetails[i].push(x)));}}); return {contractRows:rows,omCode:'ALL',current:cur, previous:prev, currentDetails:curDetails, previousDetails:prevDetails, currentYear:meta.currentYear||new Date().getFullYear(), previousYear:meta.previousYear||((meta.currentYear||new Date().getFullYear())-1)};}
+function drawInvoiceMonthlyChart(rows){const sec=ensureInvoiceMonthlySection(); if(!sec)return; const el=$('#contractsInvoiceMonthlyChart'); if(!el)return; const months=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez']; const d=monthlyInvoiceForRows(rows); const currentHover=d.currentDetails.map(invoiceDetailLabel); const previousHover=d.previousDetails.map(invoiceDetailLabel); const currentText=d.current.map(v=>Math.abs(Number(v||0))>0.005?money(v):''); const averages=monthlyAverageStats(d); const denomCurrent=averages.currentMonths; const denomPrevious=averages.previousMonths; const avgCurrent=averages.current; const avgPrevious=averages.previous; let avgBox=document.getElementById('contractsInvoiceAverageBox'); if(avgBox){avgBox.style.cssText='position:absolute;right:26px;top:58px;z-index:5;width:220px;border:1px solid #d9e2ef;border-radius:14px;background:rgba(248,251,255,.96);padding:12px 14px;color:#001f55;box-shadow:0 8px 22px rgba(0,31,85,.10);pointer-events:none'; avgBox.innerHTML='<div style="font-size:11px;font-weight:800;text-transform:uppercase;color:#52627a;margin-bottom:7px">Média mensal faturada</div><div style="margin-bottom:8px"><span style="display:block;font-size:11px;color:#52627a">'+d.currentYear+' · '+monthCountLabel(denomCurrent)+' meses equivalentes</span><strong style="font-size:17px;color:#001f55">'+(denomCurrent?money(avgCurrent):'N/D')+'</strong></div><div><span style="display:block;font-size:11px;color:#52627a">'+d.previousYear+' · '+monthCountLabel(denomPrevious)+' meses equivalentes</span><strong style="font-size:17px;color:#6b7280">'+(denomPrevious?money(avgPrevious):'N/D')+'</strong></div>';} if(window.Plotly){Plotly.newPlot(el,[{type:'scatter',mode:'lines+markers+text',name:String(d.currentYear),x:months,y:d.current,text:currentText,textposition:'top center',textfont:{color:'#001f55',size:11},cliponaxis:false,customdata:currentHover,line:{color:'#001f55',width:4},marker:{color:'#001f55',size:7},hovertemplate:'%{x}<br>'+d.currentYear+': US$ %{y:,.2f}<br><b>Faturas</b><br>%{customdata}<extra></extra>'},{type:'scatter',mode:'lines+markers',name:String(d.previousYear),x:months,y:d.previous,customdata:previousHover,line:{color:'#8d96a6',width:3},marker:{color:'#8d96a6',size:6},hovertemplate:'%{x}<br>'+d.previousYear+': US$ %{y:,.2f}<br><b>Faturas</b><br>%{customdata}<extra></extra>'}],{height:430,margin:{l:80,r:230,t:48,b:55},yaxis:{title:'US$',autorange:true},xaxis:{type:'category',categoryorder:'array',categoryarray:months},legend:{orientation:'h',x:0,y:1.14},hovermode:'closest'},{displayModeBar:false,responsive:true}); setTimeout(()=>{try{Plotly.Plots.resize(el)}catch(e){}},80);}else{el.innerHTML='<p>Plotly não carregado.</p>';}}
 function poDetailsTableHtml(rows,reportMode){const pos=poRowsForContracts(rows); const total=pos.reduce((a,p)=>a+Number(p.valorTotalUsd||0),0); const fat=pos.reduce((a,p)=>a+Number(p.valorFaturadoUsd||0),0); const sal=pos.reduce((a,p)=>a+Number(p.saldoUsd||0),0); const totalRow=`<tr class="po-total-row" style="font-weight:800;background:#eef3fa;color:#00265f"><td colspan="6">Total das POs listadas</td><td class="text-right">${money(total)}</td><td class="text-right">${money(fat)}</td><td class="text-right">${money(sal)}</td></tr>`; const dataRows=pos.map(p=>`<tr><td>${esc(p.contrato)}</td><td>${esc(p.numeroContrato)}</td><td>${esc(p.po)}</td><td>${formatDateIso(p.data)}</td><td>${esc(p.fornecedor)}</td><td>${esc(p.objetoResumo||p.projeto||"")}</td><td class="text-right">${money(p.valorTotalUsd)}</td><td class="text-right">${money(p.valorFaturadoUsd)}</td><td class="text-right">${money(p.saldoUsd)}</td></tr>`).join('') || '<tr><td colspan="9">Nenhuma PO encontrada para os contratos filtrados.</td></tr>'; const table=`<table class="contracts-table"><thead><tr><th>Contrato</th><th>Número contrato</th><th>Ordem de compra</th><th>Data emissão</th><th>Fornecedor</th><th>Objeto - resumo</th><th>Valor total PO</th><th>Valor faturado PO</th><th>Saldo PO</th></tr></thead><tbody>${totalRow}${dataRows}</tbody></table>`; return reportMode?table:`<div class="contracts-table-wrap">${table}</div>`;}
 function renderPoDetails(rows){const box=$('#contractPoDetails'); if(!box)return; const pos=poRowsForContracts(rows); box.style.display='block'; box.innerHTML=`<div class="contracts-table-toolbar"><h2>Detalhamento por PO</h2><span>${num(pos.length)} ordem(ns) de compra associada(s) aos contratos filtrados</span></div>${poDetailsTableHtml(rows,false)}`;}
 function rowMatches(r,f,cat){const ordVal = cat==='finalisticos' ? r.tipoOrdenacao : r.ordenadorDespesa; const hay=[r.contrato,r.numero,r.empresa,r.objetoResumo,r.unidade,r.grandComando,r.acao,r.cage,ordVal].join(' ').toLowerCase(); return has(f.numero,r.numero)&&has(f.empresa,r.empresa)&&has(f.unidade,r.unidade)&&has(f.gc,r.grandComando)&&has(f.ordenador,ordVal)&&has(f.acao,r.acao)&&has(f.moeda,r.moeda)&&has(f.status,vigenciaBucket(r))&&has(f.valueRange,valueRangeBucket(r.valorContrato))&&(!f.search||hay.includes(f.search));}
@@ -274,7 +310,7 @@ function monthlyTotalsFromDetails(details){return (details||[]).map(items=>(item
 function monthlyDataForOm(source,omCode){
   if(!omCode||omCode==='ALL')return source;
   const previousDetails=monthlyDetailsForOm(source.previousDetails,omCode),currentDetails=monthlyDetailsForOm(source.currentDetails,omCode);
-  return Object.assign({},source,{previous:monthlyTotalsFromDetails(previousDetails),current:monthlyTotalsFromDetails(currentDetails),previousDetails,currentDetails});
+  return Object.assign({},source,{omCode,previous:monthlyTotalsFromDetails(previousDetails),current:monthlyTotalsFromDetails(currentDetails),previousDetails,currentDetails});
 }
 function monthlyOmOptions(source){
   const found=new Map();
@@ -286,13 +322,10 @@ function contractOmOptions(r,source){
   contractPurchaseOrders(r).forEach(po=>{const info=accountabilityOmInfo({omCodigo:po.omCodigo,om:po.om},po);if(info.code&&!found.has(info.code))found.set(info.code,{code:info.code,label:(info.full.split(' - ')[0]||info.code).trim()||info.code,full:info.full});});
   return Array.from(found.values()).filter(item=>item.code!=='N/I').sort((a,b)=>(a.code==='CW'?-1:b.code==='CW'?1:a.label.localeCompare(b.label,'pt-BR')));
 }
+function monthCountLabel(value){return Number(value||0).toLocaleString('pt-BR',{maximumFractionDigits:2});}
 function monthlyAverageStats(source){
-  const reference=parseIsoDate(root.meta&&root.meta.geradoEm)||new Date();
-  const currentYear=Number(source.currentYear),referenceYear=reference.getFullYear();
-  const closedCurrent=currentYear<referenceYear?12:(currentYear===referenceYear?reference.getMonth():0);
-  const previousTotal=(source.previous||[]).slice(0,12).reduce((sum,value)=>sum+Number(value||0),0);
-  const currentTotal=(source.current||[]).slice(0,closedCurrent).reduce((sum,value)=>sum+Number(value||0),0);
-  return {previous:previousTotal/12,current:closedCurrent?currentTotal/closedCurrent:0,previousMonths:12,currentMonths:closedCurrent};
+  const current=periodAverage(source,'current'),previous=periodAverage(source,'previous');
+  return {current:current.average,previous:previous.average,currentMonths:current.months,previousMonths:previous.months,currentPeriod:current,previousPeriod:previous};
 }
 function monthlyTooltip(label,value,items){const grouped=new Map();(items||[]).forEach(item=>{const invoice=String(item.fatura||'Sem fatura').trim()||'Sem fatura';const po=String(item.po||'').trim();const key=invoice+'|'+po;const row=grouped.get(key)||{invoice,po,value:0};row.value+=Number(item.valor||0);grouped.set(key,row);});const lines=[label+' — '+money(value)];if(!grouped.size)lines.push('Sem faturas no mês');else Array.from(grouped.values()).sort((a,b)=>a.invoice.localeCompare(b.invoice,'pt-BR')).forEach(item=>lines.push(item.invoice+(item.po?' · PO '+item.po:'')+': '+money(item.value)));return lines.join('\n');}
 function monthlyScaleMax(source){const averages=monthlyAverageStats(source);return Math.max(1,averages.previous,averages.current,...(source.previous||[]).map(Number),...(source.current||[]).map(Number));}
@@ -301,8 +334,8 @@ function monthlyChartVariant(source,omCode,scaleMax){
   (d.previous||[]).forEach((value,i)=>{const label=months[i]+'/'+String(d.previousYear).slice(-2);values.push({label,value:Number(value||0),color:'#8d96a6',tooltip:monthlyTooltip(label,Number(value||0),(d.previousDetails||[])[i])});});
   (d.current||[]).forEach((value,i)=>{const label=months[i]+'/'+String(d.currentYear).slice(-2);values.push({label,value:Number(value||0),color:'#0e63b6',tooltip:monthlyTooltip(label,Number(value||0),(d.currentDetails||[])[i])});});
   const max=Math.max(1,Number(scaleMax||monthlyScaleMax(source))); const previousHeight=Math.max(0,averages.previous/max*82),currentHeight=Math.max(0,averages.current/max*82);
-  const bars='<div class="month-bars" data-scale-max="'+max+'" aria-label="Histórico mensal: cinza para o ano anterior e azul para o ano atual, com escala fixa para todas as OM">'+values.map(i=>{const height=Math.max(i.value>0?4:0,i.value/max*82);return '<div class="month-bar" title="'+esc(i.tooltip)+'"><div class="month-bar-track" style="--bar-height:'+height+'%"><span class="month-value">'+chartMoney(i.value)+'</span><i style="height:var(--bar-height);background:'+i.color+';color:'+i.color+';box-shadow:inset 0 0 0 1000px currentColor"></i></div><strong>'+esc(i.label)+'</strong></div>';}).join('')+'<div class="month-average-overlay" aria-hidden="true"><span class="month-average-line month-average-line--previous" style="--average-height:'+previousHeight+'%"></span><span class="month-average-line month-average-line--current" style="--average-height:'+currentHeight+'%"></span></div></div>';
-  const legend='<div class="month-legend"><span><i class="previous"></i>'+esc(String(d.previousYear))+'</span><span><i class="current"></i>'+esc(String(d.currentYear))+'</span><span class="month-average-legend"><i class="average-previous"></i>Média de '+esc(String(d.previousYear))+': <strong>'+chartMoney(averages.previous)+'</strong></span><span class="month-average-legend"><i class="average-current"></i>Média de '+esc(String(d.currentYear))+': <strong>'+chartMoney(averages.current)+'</strong></span></div>';
+  const bars='<div class="month-bars" data-scale-max="'+max+'" aria-label="Histórico mensal: cinza para o ano anterior e azul para o ano atual, com escala fixa para todas as OM">'+values.map(i=>{const height=Math.max(i.value>0?4:0,i.value/max*82);return '<div class="month-bar" title="'+esc(i.tooltip)+'"><div class="month-bar-track" style="--bar-height:'+height+'%"><span class="month-value">'+chartMoney(i.value)+'</span><i style="height:var(--bar-height);background:'+i.color+';color:'+i.color+';box-shadow:inset 0 0 0 1000px currentColor"></i></div><strong>'+esc(i.label)+'</strong></div>';}).join('')+'<div class="month-average-overlay" aria-hidden="true"><span class="month-average-line month-average-line--previous" style="--average-height:'+previousHeight+'%;'+(averages.previousMonths?'':'display:none')+'"></span><span class="month-average-line month-average-line--current" style="--average-height:'+currentHeight+'%;'+(averages.currentMonths?'':'display:none')+'"></span></div></div>';
+  const legend='<div class="month-legend"><span><i class="previous"></i>'+esc(String(d.previousYear))+'</span><span><i class="current"></i>'+esc(String(d.currentYear))+'</span><span class="month-average-legend"><i class="average-previous"></i>Média de '+esc(String(d.previousYear))+': <strong>'+(averages.previousMonths?chartMoney(averages.previous):'N/D')+'</strong></span><span class="month-average-legend"><i class="average-current"></i>Média de '+esc(String(d.currentYear))+': <strong>'+(averages.currentMonths?chartMoney(averages.current):'N/D')+'</strong></span></div>';
   return bars+legend;
 }
 function contractMonthlyHistoryHtml(r){
@@ -313,14 +346,8 @@ function contractMonthlyHistoryHtml(r){
 }
 function closedMonthsAverage(r,omCode){
   const monthly=monthlyDataForOm(monthlyInvoiceForRows([r]),omCode||'ALL');
-  const reference=parseIsoDate(root.meta&&root.meta.geradoEm)||new Date();
-  const year=Number(monthly.currentYear);
-  const referenceYear=reference.getFullYear();
-  const closedMonths=year<referenceYear?12:(year===referenceYear?reference.getMonth():0);
-  const total=monthly.current.slice(0,closedMonths).reduce((sum,value)=>sum+Number(value||0),0);
-  const monthNames=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
-  const period=closedMonths?`Jan a ${monthNames[closedMonths-1]}/${year}`:`Nenhum mês encerrado em ${year}`;
-  return {year,closedMonths,total,average:closedMonths?total/closedMonths:0,period};
+  const stat=periodAverage(monthly,'current');
+  return {year:stat.year,closedMonths:stat.months,total:stat.total,average:stat.average,period:stat.period};
 }
 function autonomyEstimate(balance,average){
   const monthlyAverage=Number(average||0);
@@ -358,7 +385,7 @@ function contractLiquidationTableHtml(r,options){
   const average=closedMonthsAverage(r,omCode); const annualAverages=monthlyAverageStats(monthlyDataForOm(monthlyInvoiceForRows([r]),omCode)); const autonomyCurrent=autonomyEstimate(totalBalance,annualAverages.current); const autonomyPrevious=autonomyEstimate(totalBalance,annualAverages.previous); const monthCount=new Set(entries.map(entry=>String(entry.groupDate||'').slice(0,7)||'sem-data')).size;
   const poWithLiquidation=pos.filter(po=>liquidatedPoCodes.has(String(po.po||'').trim())).length; const poWithoutLiquidation=Math.max(0,pos.length-poWithLiquidation);
   const expand=collapsedMonths&&monthCount>collapsedMonths?'<button class="expand-liquidations" type="button" onclick="const slide=this.closest(\'.contract-slide\');const open=slide.classList.toggle(\'history-expanded\');this.textContent=open?\'Mostrar somente os 2 últimos meses\':\'Exibir histórico completo\'">Exibir histórico completo</button>':'';
-  return '<div class="execution-summary"><div class="po-balance"><span>Saldo empenhado a liquidar</span><strong>'+money(totalBalance)+'</strong><small>'+num(pos.length)+' PO(s): '+num(poWithLiquidation)+' com liquidação e '+num(poWithoutLiquidation)+' sem liquidação</small></div><div class="po-balance average-card"><span>Média mensal de liquidações</span><strong>'+money(average.average)+'</strong><small>'+esc(average.period)+' · '+num(average.closedMonths)+' mês(es) fechado(s)</small></div><div class="po-balance autonomy-card '+autonomyCurrent.className+'"><span>Autonomia estimada (base ano corrente)</span><strong>'+esc(autonomyCurrent.display)+'</strong><small>Saldo ÷ média mensal de '+esc(String(average.year))+'</small></div><div class="po-balance autonomy-card '+autonomyPrevious.className+'"><span>Autonomia estimada (base ano anterior)</span><strong>'+esc(autonomyPrevious.display)+'</strong><small>Saldo ÷ média mensal de '+esc(String(average.year-1))+'</small></div></div>'+expand+'<div class="table-wrap"><table><thead><tr><th>PO</th><th>Data da PO</th><th>Valor inicial da PO</th><th>Fatura</th><th>Data da NL</th><th>Valor da fatura</th><th>Saldo remanescente da PO</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7">Nenhuma PO associada ao contrato.</td></tr>')+'</tbody></table></div>';
+  return '<div class="execution-summary"><div class="po-balance"><span>Saldo empenhado a liquidar</span><strong>'+money(totalBalance)+'</strong><small>'+num(pos.length)+' PO(s): '+num(poWithLiquidation)+' com liquidação e '+num(poWithoutLiquidation)+' sem liquidação</small></div><div class="po-balance average-card"><span>Média mensal de liquidações</span><strong>'+(average.closedMonths?money(average.average):'N/D')+'</strong><small>'+esc(average.period)+' · '+monthCountLabel(average.closedMonths)+' meses equivalentes (encerrados)</small></div><div class="po-balance autonomy-card '+autonomyCurrent.className+'"><span>Autonomia estimada (base ano corrente)</span><strong>'+esc(autonomyCurrent.display)+'</strong><small>Saldo ÷ média mensal de '+esc(String(average.year))+'</small></div><div class="po-balance autonomy-card '+autonomyPrevious.className+'"><span>Autonomia estimada (base ano anterior)</span><strong>'+esc(autonomyPrevious.display)+'</strong><small>Saldo ÷ média mensal de '+esc(String(average.year-1))+'</small></div></div>'+expand+'<div class="table-wrap"><table><thead><tr><th>PO</th><th>Data da PO</th><th>Valor inicial da PO</th><th>Fatura</th><th>Data da NL</th><th>Valor da fatura</th><th>Saldo remanescente da PO</th></tr></thead><tbody>'+(rows||'<tr><td colspan="7">Nenhuma PO associada ao contrato.</td></tr>')+'</tbody></table></div>';
 }
 function contractLiquidationViewsHtml(r,options){
   const source=monthlyInvoiceForRows([r]); const choices=[{code:'ALL'},...contractOmOptions(r,source)];
@@ -391,11 +418,12 @@ function accountabilityNavigationScript(){return `<script>
   let wheelAccumulated=0;
   let wheelDirection=0;
   let wheelResetTimer=0;
-  function interactiveTarget(target){return !!(target&&target.closest&&target.closest('input,select,textarea,[contenteditable="true"]'));}
+  function interactiveTarget(target){return !!(target&&target.closest&&target.closest('button,input,select,textarea,[contenteditable="true"]'));}
   function show(index){
     if(!slides.length)return false;
-    const target=Math.max(0,Math.min(index,slides.length-1));
-    if(target===current&&slides[current].classList.contains('is-active'))return false;
+    const requested=Number(index); if(!Number.isFinite(requested))return false;
+    const target=Math.max(0,Math.min(Math.trunc(requested),slides.length-1));
+    const changed=target!==current||!slides[target].classList.contains('is-active');
     current=target;
     slides.forEach((slide,i)=>slide.classList.toggle('is-active',i===current));
     const active=slides[current];
@@ -405,13 +433,30 @@ function accountabilityNavigationScript(){return `<script>
     if(jump)jump.value=String(contractIndex);
     if(prev)prev.disabled=current===0;
     if(next)next.disabled=current===slides.length-1;
-    wheelAccumulated=0;
-    window.scrollTo({top:0,left:0,behavior:'auto'});
-    return true;
+    wheelAccumulated=0;wheelDirection=0;clearTimeout(wheelResetTimer);
+    boundaryLockUntil=Date.now()+900;
+    if(changed)window.scrollTo({top:0,left:0,behavior:'auto'});
+    return changed;
   }
-  window.accountabilityPrev=()=>show(current-1);
-  window.accountabilityNext=()=>show(current+1);
-  window.accountabilityJump=value=>show(Number(value)*2);
+  function selectedSlide(){
+    const visible=slides.findIndex(slide=>slide.classList.contains('is-active'));
+    const active=visible>=0?visible:current;
+    const selected=jump?String(jump.value):'';
+    if(selected!==''&&String(slides[active]?.dataset.contractIndex)!==selected){
+      const first=slides.findIndex(slide=>String(slide.dataset.contractIndex)===selected&&String(slide.dataset.slidePart)==='1');
+      if(first>=0)return first;
+    }
+    return active;
+  }
+  window.accountabilityPrev=()=>show(selectedSlide()-1);
+  window.accountabilityNext=()=>show(selectedSlide()+1);
+  window.accountabilityJump=value=>{
+    const target=slides.findIndex(slide=>String(slide.dataset.contractIndex)===String(value)&&String(slide.dataset.slidePart)==='1');
+    if(target>=0)show(target);
+  };
+  if(jump){jump.addEventListener('input',()=>window.accountabilityJump(jump.value));jump.addEventListener('change',()=>window.accountabilityJump(jump.value));}
+  if(prev)prev.addEventListener('click',()=>window.accountabilityPrev());
+  if(next)next.addEventListener('click',()=>window.accountabilityNext());
   window.accountabilityPrint=()=>{document.documentElement.classList.add('accountability-printing');requestAnimationFrame(()=>requestAnimationFrame(()=>window.print()));};
   window.addEventListener('afterprint',()=>document.documentElement.classList.remove('accountability-printing'));
   window.accountabilityFilterOm=button=>{const history=button&&button.closest('.month-history');const slide=button&&button.closest('.contract-slide');if(!history||!slide)return;const selected=button.dataset.om;history.querySelectorAll('.month-om-button').forEach(item=>{const active=item===button;item.classList.toggle('is-active',active);item.setAttribute('aria-pressed',active?'true':'false');});slide.querySelectorAll('.month-history-view').forEach(view=>{view.hidden=view.dataset.omView!==selected;});slide.querySelectorAll('.accountability-detail-view').forEach(view=>{view.hidden=view.dataset.omDetail!==selected;});};
@@ -424,7 +469,7 @@ function accountabilityNavigationScript(){return `<script>
     if(forward)window.accountabilityNext();else window.accountabilityPrev();
   });
   window.addEventListener('wheel',event=>{
-    if(event.ctrlKey||interactiveTarget(event.target)||Date.now()<boundaryLockUntil)return;
+    if(event.ctrlKey||interactiveTarget(event.target)||event.target?.closest?.('.table-wrap,.occurrence-details,.month-history-toolbar,.report-controls')||Date.now()<boundaryLockUntil)return;
     const maxScroll=Math.max(0,document.documentElement.scrollHeight-window.innerHeight);
     const atTop=window.scrollY<=2;
     const atBottom=window.scrollY>=maxScroll-2;
@@ -445,7 +490,7 @@ function accountabilityNavigationScript(){return `<script>
 <\/script>`;}
 function accountabilityReportHtml(rows,title,updated){
   const options=rows.map((r,index)=>'<option value="'+index+'">'+(index+1)+'. '+esc(r.numero||r.contrato||'Contrato')+' · '+esc(r.empresa||'Empresa não informada')+'</option>').join('');
-  const controls='<div class="report-controls"><button id="slidePrev" type="button" onclick="accountabilityPrev()">Página anterior</button><span class="slide-position" id="slidePosition"></span><button class="primary" id="slideNext" type="button" onclick="accountabilityNext()">Próxima página</button><select id="contractJump" onchange="accountabilityJump(this.value)" aria-label="Ir para contrato">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
+  const controls='<div class="report-controls"><button id="slidePrev" type="button">Página anterior</button><span class="slide-position" id="slidePosition"></span><button class="primary" id="slideNext" type="button">Próxima página</button><select id="contractJump" aria-label="Ir para contrato">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
   return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prestação de contas - '+esc(title)+'</title>'+accountabilityStyles()+occurrenceAccessibilityStyles()+'</head><body><header class="report-head"><div><h1>Consolidação para prestação de contas — '+esc(title)+'</h1><p>'+num(rows.length)+' contrato(s) · dados atualizados em '+esc(updated)+'</p></div>'+controls+'</header><main class="report-body">'+(rows.map(accountabilityContractHtml).join('')||'<p>Nenhum contrato encontrado nesta categoria.</p>')+'</main>'+accountabilityNavigationScript()+'</body></html>';
 }
 function generateAccountabilityReport(){
