@@ -326,6 +326,52 @@ jobs:
           if missing_contract_keys:
               errors.append(f'Estruturas de contratos ausentes: {missing_contract_keys}.')
 
+          # Validacao semantica do slide 2: estruturas vazias nao equivalem a dados validos.
+          from collections import defaultdict
+          import math
+          po_map = contracts_obj.get('poDetails', {})
+          liq_map = contracts_obj.get('liquidationDetailsByContract', {})
+          monthly_map = contracts_obj.get('invoiceMonthlyByContract', {})
+          details_map = contracts_obj.get('invoiceMonthlyDetailsByContract', {})
+          month_meta = contracts_obj.get('invoiceMonthlyMeta', {})
+          known_ids = {str(c.get('contrato','')).strip() for c in contracts}
+          if contracts_obj.get('records') != contracts:
+              errors.append('Lista de contratos consumida pela interface diverge da lista validada.')
+          if any(float(c.get('totalFaturadoUsd') or 0) > 0 for c in contracts) and not any(liq_map.values()):
+              errors.append('Slide 2: contratos faturados mas nenhuma liquidacao vinculada.')
+          if any(float(c.get('totalEmpenhadoUsd') or 0) > 0 for c in contracts) and not any(po_map.values()):
+              errors.append('Slide 2: contratos empenhados mas nenhuma PO vinculada.')
+          for key in set(po_map) | set(liq_map) | set(monthly_map) | set(details_map):
+              if key not in known_ids:
+                  errors.append(f'Slide 2: identificador de contrato desconhecido {key}.')
+          for cid in known_ids:
+              hist = liq_map.get(cid, [])
+              series = monthly_map.get(cid, {})
+              details = details_map.get(cid, {})
+              pos = po_map.get(cid, [])
+              po_ids = {str(p.get('po','')).strip() for p in pos}
+              if len(po_ids) != len(pos):
+                  errors.append(f'Slide 2: POs duplicadas no contrato {cid}.')
+              for period, year_key in [('current','currentYear'),('previous','previousYear')]:
+                  values = series.get(period, [])
+                  months = details.get(period, [])
+                  if len(values) != 12 or len(months) != 12:
+                      errors.append(f'Slide 2: serie mensal incompleta no contrato {cid}, {period}.')
+                      continue
+                  expected_months = [0.0]*12
+                  for item in hist:
+                      dt = str(item.get('data',''))
+                      if dt[:4] == str(month_meta.get(year_key)) and len(dt) >= 10 and dt[5:7].isdigit() and 1 <= int(dt[5:7]) <= 12:
+                          expected_months[int(dt[5:7])-1] += float(item.get('valor') or 0)
+                  for i in range(12):
+                      detail_total = sum(float(x.get('valor') or 0) for x in months[i])
+                      if not close(values[i], detail_total) or not close(values[i], expected_months[i]):
+                          errors.append(f'Slide 2: total mensal diverge das liquidacoes no contrato {cid}, {period}, mes {i+1}.')
+              if any(str(x.get('po','')).strip() not in po_ids for x in hist):
+                  errors.append(f'Slide 2: liquidacao sem PO vinculada no contrato {cid}.')
+          if any(liq_map.values()) and not any(any(float(v or 0) != 0 for v in rec.get(period, [])) for rec in monthly_map.values() for period in ('current','previous')):
+              errors.append('Slide 2: todas as series mensais zeradas apesar de liquidacoes vinculadas.')
+
           expected = {'administrativos': 0, 'finalisticos': 0, 'fms': 0}
           ids = []
           for item in contracts:
