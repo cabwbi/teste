@@ -170,26 +170,28 @@ jobs:
                   source = source.replace('import xlrd\n', 'import xlrd\n\n' + helper + '\n', 1)
                   path.write_text(source, encoding='utf-8')
                   print('Proteção aplicada para datas XLS inválidas.')
-          # Permitir zero registros somente na fonte de ordens em assinatura, com schema valido.
-          old = '        columns = set(rows[0]) if rows else set()'
+          # O gerador compactado usa cols/p, e nao columns/path.
+          old = '        rows,stamp=workbook_rows(p,header_row);cols=set(rows[0]) if rows else set();absent=sorted(required-cols)'
           replacement = '\n'.join([
-              old,
+              '        rows,stamp=workbook_rows(p,header_row)',
+              '        cols=set(rows[0]) if rows else set()',
               '        if not rows and name.lower() == "ordem_de_compra_em_assinatura.xlsx":',
-              '            if path.suffix.lower() == ".xls":',
-              '                book = xlrd.open_workbook(path, on_demand=True)',
+              '            if p.suffix.lower() == ".xls":',
+              '                book=xlrd.open_workbook(p,on_demand=True)',
               '                try:',
-              '                    sheet = book.sheet_by_index(0)',
-              '                    columns = {text(sheet.cell_value(header_row - 1, c)) for c in range(sheet.ncols)}',
+              '                    sheet=book.sheet_by_index(0)',
+              '                    cols={text(sheet.cell_value(header_row-1,c)) for c in range(sheet.ncols)}',
               '                finally:',
               '                    book.release_resources()',
               '            else:',
-              '                book = load_workbook(path, read_only=True, data_only=True)',
+              '                book=load_workbook(p,read_only=True,data_only=True)',
               '                try:',
-              '                    columns = {text(v) for v in next(book.active.iter_rows(min_row=header_row, max_row=header_row, values_only=True), ())}',
+              '                    cols={text(v) for v in next(book.active.iter_rows(min_row=header_row,max_row=header_row,values_only=True),())}',
               '                finally:',
               '                    book.close()',
-              '            if required <= columns:',
+              '            if required <= cols:',
               '                print("Ordens de compra em assinatura: 0 registros; cabecalho validado.")',
+              '        absent=sorted(required-cols)',
           ])
           if source.count(old) != 1:
               raise SystemExit('Ponto de validacao de planilha vazia nao encontrado de forma unica.')
