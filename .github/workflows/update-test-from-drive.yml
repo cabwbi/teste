@@ -170,6 +170,31 @@ jobs:
                   source = source.replace('import xlrd\n', 'import xlrd\n\n' + helper + '\n', 1)
                   path.write_text(source, encoding='utf-8')
                   print('Proteção aplicada para datas XLS inválidas.')
+          # Permitir zero registros somente na fonte de ordens em assinatura, com schema valido.
+          old = '        columns = set(rows[0]) if rows else set()'
+          replacement = '\n'.join([
+              old,
+              '        if not rows and name.lower() == "ordem_de_compra_em_assinatura.xlsx":',
+              '            if path.suffix.lower() == ".xls":',
+              '                book = xlrd.open_workbook(path, on_demand=True)',
+              '                try:',
+              '                    sheet = book.sheet_by_index(0)',
+              '                    columns = {text(sheet.cell_value(header_row - 1, c)) for c in range(sheet.ncols)}',
+              '                finally:',
+              '                    book.release_resources()',
+              '            else:',
+              '                book = load_workbook(path, read_only=True, data_only=True)',
+              '                try:',
+              '                    columns = {text(v) for v in next(book.active.iter_rows(min_row=header_row, max_row=header_row, values_only=True), ())}',
+              '                finally:',
+              '                    book.close()',
+              '            if required <= columns:',
+              '                print("Ordens de compra em assinatura: 0 registros; cabecalho validado.")',
+          ])
+          if source.count(old) != 1:
+              raise SystemExit('Ponto de validacao de planilha vazia nao encontrado de forma unica.')
+          source = source.replace(old, replacement)
+          path.write_text(source, encoding='utf-8')
           PY
           python -m py_compile /tmp/siscabw-generate.py
 
