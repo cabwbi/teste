@@ -138,7 +138,11 @@ jobs:
         run: |
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
-          if python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
+          # Regerar tambem se a versao publicada ainda nao contem a coluna FISCAL.
+          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])))' | grep -qx False; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "Reprocessamento necessario para incorporar a coluna FISCAL."
+          elif python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Fontes sem alteracoes; nao gerar nem publicar."
           else
@@ -362,6 +366,10 @@ jobs:
           known_ids = {str(c.get('contrato','')).strip() for c in contracts}
           if contracts_obj.get('records') != contracts:
               errors.append('Lista de contratos consumida pela interface diverge da lista validada.')
+          if contracts_obj.get('data') != contracts or any('fiscal' not in c or not isinstance(c['fiscal'],str) for c in contracts):
+              errors.append('Campo fiscal ausente ou inconsistente nas listas de contratos.')
+          if not contracts_obj.get('meta',{}).get('fonteFiscal'):
+              errors.append('Origem da coluna FISCAL nao registrada.')
           if any(float(c.get('totalFaturadoUsd') or 0) > 0 for c in contracts) and not any(liq_map.values()):
               errors.append('Slide 2: contratos faturados mas nenhuma liquidacao vinculada.')
           if any(float(c.get('totalEmpenhadoUsd') or 0) > 0 for c in contracts) and not any(po_map.values()):

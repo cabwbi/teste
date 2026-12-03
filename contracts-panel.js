@@ -145,14 +145,30 @@ const administrativeAccountabilityOrder=[
   '260024', // transporte internacional de cargas
   '260025'  // transporte internacional de cargas
 ];
+// Ordenacao unica para a lista, slides e impressao.
+const accountabilityCollator=new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
+function fiscalName(r){return String(r.fiscal||'').trim().replace(/\s+/g,' ');}
+function fiscalGroupKey(r){return fiscalName(r).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleUpperCase('pt-BR');}
+function companyName(r){return String(r.empresa||'').trim().replace(/\s+/g,' ');}
+function accountabilityStart(r){const d=parseIsoDate(r.dataInicio);return d?String(r.dataInicio).slice(0,10):'9999-12-31';}
+function compareMissingLast(a,b){return !a&&b?1:a&&!b?-1:accountabilityCollator.compare(a,b);}
 function sortAccountabilityRows(rows,cat){
-  if(cat!=='administrativos')return sortByDueDate(rows);
-  const rank=new Map(administrativeAccountabilityOrder.map((value,index)=>[value,index]));
-  return rows.slice().sort((a,b)=>{
-    const ar=rank.has(String(a.contrato||''))?rank.get(String(a.contrato||'')):Number.MAX_SAFE_INTEGER;
-    const br=rank.has(String(b.contrato||''))?rank.get(String(b.contrato||'')):Number.MAX_SAFE_INTEGER;
-    return ar-br||dueSortValue(a)-dueSortValue(b)||String(a.numero||'').localeCompare(String(b.numero||''),'pt-BR');
+  return rows.slice().sort((a,b)=>compareMissingLast(fiscalGroupKey(a),fiscalGroupKey(b))||
+    compareMissingLast(companyName(a),companyName(b))||
+    accountabilityStart(a).localeCompare(accountabilityStart(b))||
+    accountabilityCollator.compare(String(a.numero||''),String(b.numero||''))||
+    accountabilityCollator.compare(String(a.contrato||''),String(b.contrato||'')));
+}
+function accountabilityDropdownOptions(rows){
+  const groups=[];
+  rows.forEach((r,index)=>{
+    const key=fiscalGroupKey(r);
+    let group=groups[groups.length-1];
+    if(!group||group.key!==key){group={key,label:fiscalName(r)||'Fiscal não informado',items:[]};groups.push(group);}
+    const label=(index+1)+'. '+(companyName(r)||'Empresa não informada')+' · '+String(r.numero||r.contrato||'Contrato')+' · '+(parseIsoDate(r.dataInicio)?formatDateIso(r.dataInicio):'Início não informado');
+    group.items.push('<option value="'+index+'">'+esc(label)+'</option>');
   });
+  return groups.map(group=>'<optgroup label="'+esc(group.label)+'">'+group.items.join('')+'</optgroup>').join('');
 }
 function agg(rows){const paid=rows.reduce((a,r)=>a+Number(r.totalEmpenhadoUsd||0),0), billed=rows.reduce((a,r)=>a+Number(r.totalFaturadoUsd||0),0); return {count:rows.length,value:rows.reduce((a,r)=>a+Number(r.valorContrato||0),0),paid:paid,billed:billed,toBill:paid-billed,available:rows.reduce((a,r)=>a+Number(r.valorAEmpenhar||0),0)};}
 function filters(){return {numero:selected($('#filterNumeroContrato')), empresa:selected($('#filterEmpresa')), unidade:selected($('#filterUnidade')), gc:selected($('#filterGrandeComando')), ordenador:selected($('#filterOrdenador')), acao:selected($('#filterAcao')), moeda:selected($('#filterMoeda')), status:selected($('#filterStatus')), valueRange:selected($('#filterValueRange')), search:($('#filterContratoSearch')?.value||'').trim().toLowerCase()};}
@@ -489,8 +505,9 @@ function accountabilityNavigationScript(){return `<script>
 }());
 <\/script>`;}
 function accountabilityReportHtml(rows,title,updated){
-  const options=rows.map((r,index)=>'<option value="'+index+'">'+(index+1)+'. '+esc(r.numero||r.contrato||'Contrato')+' · '+esc(r.empresa||'Empresa não informada')+'</option>').join('');
-  const controls='<div class="report-controls"><button id="slidePrev" type="button">Página anterior</button><span class="slide-position" id="slidePosition"></span><button class="primary" id="slideNext" type="button">Próxima página</button><select id="contractJump" aria-label="Ir para contrato">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
+  rows=sortAccountabilityRows(rows);
+  const options=accountabilityDropdownOptions(rows);
+  const controls='<div class="report-controls"><button id="slidePrev" type="button">Página anterior</button><span class="slide-position" id="slidePosition"></span><button class="primary" id="slideNext" type="button">Próxima página</button><select id="contractJump" aria-label="Ir para contrato por fiscal, empresa e início da vigência">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
   return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prestação de contas - '+esc(title)+'</title>'+accountabilityStyles()+occurrenceAccessibilityStyles()+'</head><body><header class="report-head"><div><h1>Consolidação para prestação de contas — '+esc(title)+'</h1><p>'+num(rows.length)+' contrato(s) · dados atualizados em '+esc(updated)+'</p></div>'+controls+'</header><main class="report-body">'+(rows.map(accountabilityContractHtml).join('')||'<p>Nenhum contrato encontrado nesta categoria.</p>')+'</main>'+accountabilityNavigationScript()+'</body></html>';
 }
 function generateAccountabilityReport(){
@@ -502,6 +519,6 @@ function generateAccountabilityReport(){
 
 function renderOverview(){const rootEl=document.querySelector('[data-contract-overview]'); if(!rootEl)return; const all=agg(records); $('[data-all-contracts-count]')&&($('[data-all-contracts-count]').textContent=num(all.count)); $('[data-all-contracts-paid]')&&($('[data-all-contracts-paid]').textContent=money(all.paid)+' empenhados'); $all('[data-contract-summary]').forEach(card=>{const cat=card.getAttribute('data-contract-summary'); const a=agg(catRows(cat)); $('[data-summary-count]',card)&&($('[data-summary-count]',card).textContent=num(a.count)); $('[data-summary-value]',card)&&($('[data-summary-value]',card).textContent=money(a.value)); $('[data-summary-paid]',card)&&($('[data-summary-paid]',card).textContent=money(a.paid));});}
 function renderPanel(){const cat=document.body.getAttribute('data-contract-category'); if(!cat)return; const base=catRows(cat); $('#contract-section-title')&&($('#contract-section-title').textContent={administrativos:'Contratos Administrativos',finalisticos:'Contratos Finalísticos',fms:'FMS (Foreign Military Sales)'}[cat]||'Contratos'); populateFilters(base,cat); ensureAccountabilityButton(); function refresh(){const f=filters(); const rows=base.filter(r=>rowMatches(r,f,cat)); const a=agg(rows); $('[data-kpi="count"]')&&($('[data-kpi="count"]').textContent=num(a.count)); $('[data-kpi="value"]')&&($('[data-kpi="value"]').textContent=money(a.value)); $('[data-kpi="paidUsd"]')&&($('[data-kpi="paidUsd"]').textContent=money(a.paid)); $('[data-kpi="billedUsd"]')&&($('[data-kpi="billedUsd"]').textContent=money(a.billed)); const count=$('#contractsTableCount'); if(count) count.textContent=num(rows.length)+' contrato(s) · ordenados por vencimento mais próximo'; const tb=$('#contractsTable tbody'); if(tb){const displayRows=sortByDueDate(rows); tb.innerHTML=displayRows.map(r=>`<tr class="contract-row--${dueSeverity(r)} ${risk(r)?'contract-risk-row':''}"><td>${riskColumnHtml(r)}</td><td>${esc(r.contrato)}</td><td>${esc(r.numero)}</td><td>${esc(r.unidade)}</td><td>${esc(cat==='finalisticos'?r.tipoOrdenacao:r.ordenadorDespesa)}</td><td><strong class="contract-gc-chip">${esc(r.grandComando||'—')}</strong></td><td>${esc(r.empresa)}</td><td class="contracts-object-cell">${esc(r.objetoResumo)}</td><td>${esc(r.moeda)}</td><td class="text-right">${money(r.valorContrato)}</td><td class="text-right">${money(r.totalEmpenhadoUsd)}</td><td class="text-right">${money(r.totalFaturadoUsd)}</td><td class="text-right">${money(r.valorAEmpenhar)}</td><td class="contract-date-cell">${dateBr(r.dataFinal)}</td><td>${dueStatusHtml(r)}</td></tr>`).join('');} drawChart(rows); drawInvoiceMonthlyChart(rows); renderPoDetails(rows);} $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(el=>el.addEventListener('change',refresh)); $('#filterContratoSearch')?.addEventListener('input',refresh); $('#resetContractFilters')?.addEventListener('click',()=>{ $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(sel=>Array.from(sel.options).forEach(o=>o.selected=false)); updateAllCabwMultis(); if($('#filterContratoSearch'))$('#filterContratoSearch').value=''; refresh();}); const regular=$('#generateContractsReport'); regular?.addEventListener('click',generateContractsReport); if(regular)regular.__cabwReportBound=true; $('#generateAccountabilityReport')?.addEventListener('click',generateAccountabilityReport); refresh();}
-window.CABW_CONTRACTS_PANEL_TEST={contractPurchaseOrders,contractPoBalance,contractMonthlyHistoryHtml,contractLiquidationTableHtml,contractLiquidationViewsHtml,closedMonthsAverage,autonomyEstimate,accountabilityOmInfo,accountabilityOmOrder,accountabilityContractHtml,accountabilityStyles,accountabilityRowsForCategory,sortAccountabilityRows,administrativeAccountabilityOrder,accountabilityNavigationScript,accountabilityReportHtml,contractOccurrencesHtml,occurrenceMonthKey,occurrenceMonthLabel,chartMoney,monthlyInvoiceForRows,monthlyDataForOm,monthlyOmOptions,contractOmOptions,monthlyAverageStats,monthlyScaleMax,monthlyChartVariant};
+window.CABW_CONTRACTS_PANEL_TEST={contractPurchaseOrders,contractPoBalance,contractMonthlyHistoryHtml,contractLiquidationTableHtml,contractLiquidationViewsHtml,closedMonthsAverage,autonomyEstimate,accountabilityOmInfo,accountabilityOmOrder,accountabilityContractHtml,accountabilityStyles,accountabilityRowsForCategory,sortAccountabilityRows,accountabilityDropdownOptions,administrativeAccountabilityOrder,accountabilityNavigationScript,accountabilityReportHtml,contractOccurrencesHtml,occurrenceMonthKey,occurrenceMonthLabel,chartMoney,monthlyInvoiceForRows,monthlyDataForOm,monthlyOmOptions,contractOmOptions,monthlyAverageStats,monthlyScaleMax,monthlyChartVariant};
 document.addEventListener('DOMContentLoaded',()=>{try{renderOverview();renderPanel();}catch(e){console.error('CABW contracts panel error',e);}});
 })();

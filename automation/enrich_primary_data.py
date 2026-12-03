@@ -258,6 +258,27 @@ def main() -> None:
 
     # Contratos: mapear POs por PAG ou cotacao da requisicao.
     contract_list = contracts.get("contracts", contracts.get("records", []))
+    # Fiscal vem da coluna FISCAL da mesma fonte de controle financeiro.
+    fiscal_rows = rows(locate(args.inputs, "controle_financeiro_contratos"), 2)
+    if not fiscal_rows or "FISCAL" not in fiscal_rows[0]:
+        raise ValueError("Coluna FISCAL ausente no controle financeiro dos contratos.")
+    fiscal_by_id: dict[str, str] = {}
+    for item in fiscal_rows:
+        cid = text(get(item, "CONTRATO"))
+        if not cid:
+            continue
+        fiscal = " ".join(text(get(item, "FISCAL")).split())
+        if cid in fiscal_by_id and fiscal_by_id[cid] != fiscal:
+            raise ValueError(f"Fiscais divergentes para o mesmo contrato: {cid}")
+        fiscal_by_id[cid] = fiscal
+    for item in contract_list:
+        cid = text(item.get("contrato"))
+        if cid not in fiscal_by_id:
+            raise ValueError(f"Contrato sem correspondencia na fonte de fiscais: {cid}")
+        item["fiscal"] = fiscal_by_id[cid]
+    # As tres listas sao consumidas por partes diferentes do painel.
+    for key in ("contracts", "records", "data"):
+        contracts[key] = contract_list
     contract_ids = {text(c.get("contrato")): c for c in contract_list if text(c.get("contrato"))}
     by_number = defaultdict(list)
     for c in contract_list:
@@ -399,6 +420,9 @@ def main() -> None:
     }
     cmeta = contracts.setdefault("meta", {})
     cmeta["fonteOcorrencias"] = "historico_obs.xlsx"
+    cmeta["fonteFiscal"] = "controle_financeiro_contratos.xlsx - FISCAL"
+    cmeta["contratosComFiscal"] = sum(bool(c["fiscal"]) for c in contract_list)
+    cmeta["contratosSemFiscal"] = len(contract_list) - cmeta["contratosComFiscal"]
     cmeta["faturasDetalheTotal"] = sum(len(v) for v in liquidation.values())
     cmeta["faturasDetalhePreenchidas"] = cmeta["faturasDetalheTotal"]
     cmeta["correcao"] = "Categorias por Grande Comando/CAGE; POs vinculadas por PAG ou cotação; liquidações históricas por NL_requisicao; ocorrências por historico_obs."
@@ -411,6 +435,8 @@ def main() -> None:
         "contractPoLinks": sum(len(v) for v in po_details.values()),
         "contractLiquidations": sum(len(v) for v in liquidation.values()),
         "occurrencesLinked": linked_hist,
+        "contractsWithFiscal": cmeta["contratosComFiscal"],
+        "contractsWithoutFiscal": cmeta["contratosSemFiscal"],
     }, ensure_ascii=False))
 
 
