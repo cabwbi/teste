@@ -8,7 +8,7 @@
   "totals": {
     "valorContrato": 1125832977.61,
     "totalEmpenhadoUsd": 673012659.87,
-    "totalFaturadoUsd": 566842579.74
+    "totalFaturadoUsd": 567022879.74
   },
   "byCategory": {
     "administrativos": {
@@ -21,7 +21,7 @@
       "count": 57,
       "valorContrato": 639967781.37,
       "totalEmpenhadoUsd": 263465603.88,
-      "totalFaturadoUsd": 190745196.12
+      "totalFaturadoUsd": 190925496.12
     },
     "fms": {
       "count": 53,
