@@ -206,33 +206,99 @@ function contractActionExecution(rows){
   const result=Array.from(grouped.values()).filter(x=>x.committed>0).map(x=>({...x,open:x.committed-x.paid})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
   return {rows:result,missingSchema,invalid};
 }
+function contractActionFigure(items,width){
+  const compact=width<620, narrow=width<420, tiny=width<310;
+  const fontSize=tiny?10:compact?11:13;
+  const rowHeight=narrow?112:compact?94:88;
+  const margin={l:compact?12:24,r:compact?12:24,t:compact?86:62,b:65};
+  const plotWidth=Math.max(1,width-margin.l-margin.r);
+  const y=items.map((_,i)=>i-0.06);
+  const pct=(v,t)=>100*v/t;
+  const format=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
+  const labels=items.map(x=>x.label==='Não informada'?'Ação não informada':'Ação '+x.label);
+  const series=[
+    {name:'Empenhado e não liquidado',short:'Não liquidado',key:'open',color:'#2878b8',ink:'#12568b',inside:'#ffffff'},
+    {name:'Liquidado e pago',short:'Liquidado',key:'paid',color:'#73b9e6',ink:'#17496a',inside:'#153b58'}
+  ];
+  const traces=series.map(s=>({type:'bar',orientation:'h',name:s.name,y,x:items.map(x=>pct(x[s.key],x.committed)),width:0.25,customdata:items.map((x,i)=>[labels[i],money(x[s.key]),money(x.committed),format(pct(x[s.key],x.committed))]),marker:{color:s.color},hovertemplate:'%{customdata[0]}<br>'+s.name+': %{customdata[1]}<br>Total empenhado: %{customdata[2]}<br>Participação: %{customdata[3]}<extra></extra>'}));
+  const annotations=[];
+  function label(text,x,y,xanchor,color,size){
+    annotations.push({xref:'x',yref:'y',x,y,text,xanchor,yanchor:'middle',align:xanchor==='right'?'right':'left',showarrow:false,font:{family:'Arial, sans-serif',size,color}});
+  }
+  items.forEach((item,i)=>{
+    if(narrow){
+      label('<b>'+esc(labels[i])+'</b><br>'+esc(money(item.committed)),0,i+0.30,'left','#00265f',fontSize);
+    }else{
+      label('<b>'+esc(labels[i])+'</b>',0,i+0.30,'left','#00265f',fontSize);
+      label('<b>'+esc(money(item.committed))+'</b>',100,i+0.30,'right','#00265f',fontSize);
+    }
+    let offset=0;
+    series.forEach((s,j)=>{
+      const v=pct(item[s.key],item.committed),value=format(v);
+      if(!compact && v/100*plotWidth>=Math.max(70,value.length*fontSize*0.65+12)){
+        label('<b>'+value+'</b>',offset+v/2,y[i],'center',s.inside,fontSize);
+      }else{
+        label('<b>'+s.short+': '+value+'</b>',j===0?0:100,i-0.34,j===0?'left':'right',s.ink,fontSize);
+      }
+      offset+=v;
+    });
+  });
+  return {data:traces,layout:{width,height:margin.t+margin.b+Math.max(1,items.length)*rowHeight,autosize:false,barmode:'stack',bargap:0.55,margin,font:{family:'Arial, sans-serif',size:fontSize,color:'#183b61'},xaxis:{range:[0,100],tickmode:'array',tickvals:compact?[0,50,100]:[0,25,50,75,100],ticksuffix:'%',tickfont:{size:fontSize},title:{text:'Percentual do valor empenhado',font:{size:fontSize},standoff:12},fixedrange:true,showgrid:true,gridcolor:'#e4edf5',zeroline:false,automargin:false},yaxis:{type:'linear',range:[-0.5,items.length-0.5],showticklabels:false,showgrid:false,zeroline:false,fixedrange:true},annotations,legend:{orientation:compact?'v':'h',x:compact?0:0.5,xanchor:compact?'left':'center',y:1,yanchor:'bottom',font:{size:fontSize},traceorder:'normal',itemclick:false,itemdoubleclick:false},hoverlabel:{namelength:-1},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'#fff'}};
+}
 function drawContractActionChart(rows,cat){
   if(!['administrativos','finalisticos'].includes(cat))return;
   let section=$('#contractActionExecutionSection');
   if(!section){
     const anchor=$('#contractsValueChart')?.closest('.contracts-table-card');
     if(!anchor)return;
-    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar"><h2>Execução por ação orçamentária</h2><span>Empenhos e liquidações das POs vinculadas aos contratos filtrados · até 10 principais ações</span></div><div id="contractActionExecutionChart" style="width:100%;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
+    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-wrap:wrap;align-items:baseline;gap:6px 16px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos e liquidações das POs vinculadas aos contratos filtrados · até 10 principais ações</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
     section=$('#contractActionExecutionSection');
   }
   const el=$('#contractActionExecutionChart'),note=$('#contractActionExecutionNote');
   const result=contractActionExecution(rows);
   note.textContent='Base: valor empenhado das POs e pagamentos registrados nas NL, em USD. O crédito não empenhado não é atribuído ao contrato sem vínculo específico na fonte.'+(result.invalid?' '+num(result.invalid)+' PO(s) com divergência financeira excluída(s) do gráfico.':'')+(result.rows.length>10?' Exibidas 10 de '+num(result.rows.length)+' ações.':'');
   if(result.missingSchema||!result.rows.length||!window.Plotly){
+    el.__cabwActionItems=null; el.__cabwActionWidth=0;
     if(window.Plotly&&el.data)Plotly.purge(el);
     el.innerHTML='<p style="padding:24px;color:#52647d">'+(result.missingSchema?'Aguardando publicação dos dados de ação e liquidação por PO.':!window.Plotly?'Gráfico indisponível.':'Nenhuma PO com execução financeira no recorte selecionado.')+'</p>';
     return;
   }
-  const items=result.rows.slice(0,10).reverse();
-  const small=el.clientWidth<650,labels=items.map(x=>x.label==='Não informada'?'Ação não informada':'Ação '+x.label);
-  const pct=(v,t)=>100*v/t;
-  const trace=(name,key,color)=>({type:'bar',orientation:'h',name,y:labels,x:items.map(x=>pct(x[key],x.committed)),customdata:items.map(x=>[x[key],x.committed]),text:items.map(x=>pct(x[key],x.committed)>=5?pct(x[key],x.committed).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%':''),textposition:'inside',insidetextanchor:'middle',textfont:{color:'#fff',size:small?10:12},marker:{color},hovertemplate:'%{y}<br>'+name+': US$ %{customdata[0]:,.2f}<br>Total empenhado: US$ %{customdata[1]:,.2f}<br>Participação: %{x:.2f}%<extra></extra>'});
-  Plotly.react(el,[trace('Empenhado e não liquidado','open','#2878b8'),trace('Liquidado e pago','paid','#73b9e6')],{height:Math.max(260,items.length*44+150),barmode:'stack',margin:{l:small?110:155,r:small?18:180,t:18,b:100},xaxis:{range:[0,100],ticksuffix:'%',title:'Percentual do valor empenhado',fixedrange:true},yaxis:{type:'category',automargin:true,categoryorder:'array',categoryarray:labels},annotations:small?[]:items.map((x,i)=>({xref:'paper',x:1.015,yref:'y',y:labels[i],text:'<b>'+money(x.committed)+'</b>',showarrow:false,xanchor:'left',font:{color:'#00265f',size:12}})),legend:{orientation:'h',x:0.5,xanchor:'center',y:-0.27,yanchor:'top'},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'#fff'},{displayModeBar:false,responsive:true});
+  el.__cabwActionItems=result.rows.slice(0,10).reverse();
+  el.__cabwActionWidth=0;
+  if(!el.__cabwActionResize){
+    const schedule=()=>{
+      if(el.__cabwActionFrame)return;
+      el.__cabwActionFrame=requestAnimationFrame(()=>{
+        el.__cabwActionFrame=0;
+        renderContractActionFigure(el);
+      });
+    };
+    el.__cabwActionResize=typeof ResizeObserver==='function'?new ResizeObserver(schedule):schedule;
+    if(typeof ResizeObserver==='function')el.__cabwActionResize.observe(el);
+    else window.addEventListener('resize',schedule);
+  }
+  renderContractActionFigure(el);
+}
+function renderContractActionFigure(el){
+  if(!el.__cabwActionItems||!window.Plotly)return;
+  const width=Math.floor(el.clientWidth);
+  if(width<1||width===el.__cabwActionWidth)return;
+  el.__cabwActionWidth=width;
+  const fig=contractActionFigure(el.__cabwActionItems,width);
+  el.__cabwActionRender=Plotly.react(el,fig.data,fig.layout,{displayModeBar:false,responsive:false});
+  Promise.resolve(el.__cabwActionRender).catch(e=>{el.__cabwActionWidth=0;console.error('CABW action chart error',e);});
 }
 async function getContractActionChartImage(){
   const el=$('#contractActionExecutionChart');
-  if(!el||!window.Plotly||!el.data)return '';
-  try{return await Plotly.toImage(el,{format:'png',width:1100,height:Math.max(300,el.layout?.height||400),scale:1.5});}catch(e){return '';}
+  if(!el||!window.Plotly||!el.__cabwActionItems)return '';
+  const fig=contractActionFigure(el.__cabwActionItems,1100);
+  const exportEl=document.createElement('div');
+  exportEl.style.cssText='position:fixed;left:-20000px;top:0;width:1100px;pointer-events:none';
+  document.body.appendChild(exportEl);
+  try{
+    await Plotly.newPlot(exportEl,fig.data,fig.layout,{displayModeBar:false,staticPlot:true});
+    return await Plotly.toImage(exportEl,{format:'png',width:1100,height:fig.layout.height,scale:1.5});
+  }catch(e){return '';}finally{Plotly.purge(exportEl);exportEl.remove();}
 }
 
 function ensureInvoiceMonthlySection(){let sec=$('#contractsInvoiceMonthlySection'); if(sec)return sec; const tableSec=$('#contractsTable')?.closest('.contracts-table-card'); if(!tableSec)return null; tableSec.insertAdjacentHTML('afterend','<section class="contracts-table-card" id="contractsInvoiceMonthlySection" aria-label="Faturamento mensal por contrato"><div class="contracts-table-toolbar"><h2>Faturamento mensal por PO associada</h2><span>Valores faturados por mês nas POs vinculadas aos contratos filtrados</span></div><div class="contracts-invoice-chart-wrap" style="position:relative;width:100%;min-height:440px"><div id="contractsInvoiceMonthlyChart" style="min-height:420px;width:100%"></div><aside id="contractsInvoiceAverageBox" aria-label="Média mensal faturada"></aside></div></section>'); return $('#contractsInvoiceMonthlySection');}
