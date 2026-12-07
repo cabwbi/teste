@@ -139,9 +139,9 @@ jobs:
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
           # Regerar tambem se a versao publicada ainda nao contem a coluna FISCAL.
-          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])))' | grep -qx False; then
+          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and bool(d.get("meta",{}).get("fonteExecucaoPorAcao")) and all("acao" in p and "liquidadoNlUsd" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Reprocessamento necessario para incorporar a coluna FISCAL."
+            echo "Reprocessamento necessario para incorporar fiscal e execucao por acao."
           elif python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Fontes sem alteracoes; nao gerar nem publicar."
