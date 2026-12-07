@@ -138,7 +138,7 @@ jobs:
         run: |
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
-          # Regerar tambem se a versao publicada ainda nao contem a coluna FISCAL.
+          # Regerar tambem quando faltam campos novos nos dados publicados.
           if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and bool(d.get("meta",{}).get("fonteExecucaoPorAcao")) and all("acao" in p and "liquidadoNlUsd" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Reprocessamento necessario para incorporar fiscal e execucao por acao."
@@ -266,6 +266,22 @@ jobs:
         run: |
           set -euo pipefail
           python automation/finalize_update.py /tmp/siscabw-candidate /tmp/siscabw-inputs/input_manifest.json
+          python - <<'PY'
+          import hashlib, json, re
+          from pathlib import Path
+          root = Path('/tmp/siscabw-candidate')
+          raw = (root / 'contracts-data.js').read_bytes()
+          obj = json.loads(raw.decode('utf-8').split('=', 1)[1].strip().rstrip(';'))
+          assert obj.get('meta', {}).get('fonteExecucaoPorAcao'), 'Fonte de execucao por acao ausente'
+          assert all('acao' in p and 'liquidadoNlUsd' in p for items in obj.get('poDetails', {}).values() for p in items), 'Campos de execucao por acao ausentes'
+          version = hashlib.sha256(raw).hexdigest()[:16]
+          for name in ('contratos-administrativos.html', 'contratos-finalisticos.html'):
+              path = root / name
+              html = path.read_text(encoding='utf-8')
+              html, count = re.subn(r'src="contracts-data\.js(?:\?[^"]*)?"', 'src="contracts-data.js?v=' + version + '"', html)
+              assert count == 1, 'Referencia de dados inesperada: ' + name
+              path.write_text(html, encoding='utf-8')
+          PY
 
       - name: Preparar lista e downloads das fontes
         if: steps.schedule_gate.outputs.run_update == 'true' && steps.source_check.outputs.changed == 'true'
