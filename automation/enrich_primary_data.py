@@ -319,6 +319,8 @@ def main() -> None:
             "fornecedor": " - ".join(v for v in [text(get(r, "FORNECEDOR")), text(get(r, "NOME FORNECEDOR"))] if v),
             "objetoResumo": req_description(po),
             "projeto": text(get(r, "PROJETO")),
+            "acao": text(get(r, "AÇÃO", "ACAO")),
+            "liquidadoNlUsd": money(paid_by_po.get(po, 0.0)),
             "valorTotalUsd": money(get(r, "VAL TOT USD")),
             "valorFaturadoUsd": money(get(r, "TOT FATUR USD")),
             "saldoUsd": money(get(r, "SALDO USD")),
@@ -421,6 +423,7 @@ def main() -> None:
     cmeta = contracts.setdefault("meta", {})
     cmeta["fonteOcorrencias"] = "historico_obs.xlsx"
     cmeta["fonteFiscal"] = "controle_financeiro_contratos.xlsx - FISCAL"
+    cmeta["fonteExecucaoPorAcao"] = "ordem_de_compra.xlsx - AÇÃO e VAL TOT USD; NL_requisicao.xlsx - VALOR PAGO NO PEDIDO por PO"
     cmeta["contratosComFiscal"] = sum(bool(c["fiscal"]) for c in contract_list)
     cmeta["contratosSemFiscal"] = len(contract_list) - cmeta["contratosComFiscal"]
     cmeta["faturasDetalheTotal"] = sum(len(v) for v in liquidation.values())
