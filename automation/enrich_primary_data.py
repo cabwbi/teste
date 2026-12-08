@@ -149,7 +149,16 @@ def main() -> None:
         if po:
             req_by_po[po].append(r)
 
-    order_by_po = {text(get(r, "PO")): r for r in orders if text(get(r, "PO"))}
+    # Selecionar a ultima versao da PO; nao depender da ordem das linhas do Excel.
+    order_by_po: dict[str, dict[str, Any]] = {}
+    for r in orders:
+        po = text(get(r, "PO"))
+        if not po:
+            continue
+        prev = order_by_po.get(po)
+        rank = (number(get(r, "VERSAO", "VERSÃO")), iso(get(r, "DATA")))
+        if prev is None or rank >= (number(get(prev, "VERSAO", "VERSÃO")), iso(get(prev, "DATA"))):
+            order_by_po[po] = r
 
     def req_codes(po: str) -> list[str]:
         codes = []
@@ -287,13 +296,13 @@ def main() -> None:
                 by_number[key].append(text(c.get("contrato")))
 
     po_contract: dict[str, tuple[str, str]] = {}
-    for r in orders:
-        po = text(get(r, "PO"))
-        if not po:
-            continue
+    for po, r in order_by_po.items():
         pag = text(get(r, "PAG"))
         if pag in contract_ids:
             po_contract[po] = (pag, "PAG")
+            continue
+        # Nao substituir um PAG explicito por uma cotacao divergente.
+        if pag:
             continue
         candidates = []
         for req in req_by_po.get(po, []):
@@ -330,6 +339,8 @@ def main() -> None:
             "omCodigos": codes,
             "omLabels": labels,
             "origemVinculoContrato": origin,
+            "pag": text(get(r, "PAG")),
+            "versao": text(get(r, "VERSAO", "VERSÃO")),
         })
 
     liquidation: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -423,7 +434,20 @@ def main() -> None:
     cmeta = contracts.setdefault("meta", {})
     cmeta["fonteOcorrencias"] = "historico_obs.xlsx"
     cmeta["fonteFiscal"] = "controle_financeiro_contratos.xlsx - FISCAL"
-    cmeta["fonteExecucaoPorAcao"] = "ordem_de_compra.xlsx - AÇÃO e VAL TOT USD; NL_requisicao.xlsx - VALOR PAGO NO PEDIDO por PO"
+    cmeta["fonteExecucaoPorAcao"] = "ordem_de_compra.xlsx - PAG = CONTRATO, AÇÃO e VAL TOT USD da última versão de cada PO; NL_requisicao.xlsx - VALOR PAGO NO PEDIDO por PO"
+    cmeta["criterioExecucaoPorAcao"] = "PAG_EXATO_V1"
+    # Auditoria: comparar todos os empenhos vinculados por PAG com o controle,
+    # sem criar acao ficticia nem substituir valores da fonte.
+    audit = {}
+    for cid, contract in contract_ids.items():
+        pos = [p for p in po_details.get(cid, []) if p["origemVinculoContrato"] == "PAG" and p["pag"] == cid]
+        control = money(contract.get("totalEmpenhadoUsd"))
+        total = money(sum(p["valorTotalUsd"] for p in pos))
+        audit[cid] = {"quantidadePO": len(pos), "empenhadoPOUsd": total,
+                      "empenhadoControleUsd": control, "diferencaUsd": money(control - total),
+                      "poSemAcao": [p["po"] for p in pos if p["valorTotalUsd"] > 0 and not p["acao"]]}
+    contracts["execucaoPorAcaoAudit"] = audit
+    cmeta["execucaoPorAcaoAnoMinPO"] = min((int(p["data"][:4]) for pos in po_details.values() for p in pos if p["origemVinculoContrato"] == "PAG" and p["data"][:4].isdigit()), default=None)
     cmeta["contratosComFiscal"] = sum(bool(c["fiscal"]) for c in contract_list)
     cmeta["contratosSemFiscal"] = len(contract_list) - cmeta["contratosComFiscal"]
     cmeta["faturasDetalheTotal"] = sum(len(v) for v in liquidation.values())
