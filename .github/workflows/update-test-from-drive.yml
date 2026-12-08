@@ -275,11 +275,17 @@ jobs:
           assert obj.get('meta', {}).get('fonteExecucaoPorAcao'), 'Fonte de execucao por acao ausente'
           assert all('acao' in p and 'liquidadoNlUsd' in p for items in obj.get('poDetails', {}).values() for p in items), 'Campos de execucao por acao ausentes'
           version = hashlib.sha256(raw).hexdigest()[:16]
+          rp_raw = (root / 'rp-data.js').read_bytes()
+          rp_obj = json.loads(rp_raw.decode('utf-8').split('=', 1)[1].strip().rstrip(';'))
+          assert isinstance(rp_obj.get('rpEvolution', {}).get('items'), list), 'Base de evolucao de RP ausente'
+          rp_version = hashlib.sha256(rp_raw).hexdigest()[:16]
           for name in ('contratos-administrativos.html', 'contratos-finalisticos.html'):
               path = root / name
               html = path.read_text(encoding='utf-8')
               html, count = re.subn(r'src="contracts-data\.js(?:\?[^"]*)?"', 'src="contracts-data.js?v=' + version + '"', html)
               assert count == 1, 'Referencia de dados inesperada: ' + name
+              html, rp_count = re.subn(r'src="rp-data\.js(?:\?[^"]*)?"', 'src="rp-data.js?v=' + rp_version + '"', html)
+              assert rp_count == 1, 'Referencia de dados RP inesperada: ' + name
               path.write_text(html, encoding='utf-8')
           PY
 
