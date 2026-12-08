@@ -139,7 +139,7 @@ jobs:
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
           # Regerar tambem quando faltam campos novos nos dados publicados.
-          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and bool(d.get("meta",{}).get("fonteExecucaoPorAcao")) and all("acao" in p and "liquidadoNlUsd" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
+          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and d.get("meta",{}).get("criterioExecucaoPorAcao") == "PAG_EXATO_V1" and isinstance(d.get("execucaoPorAcaoAudit"), dict) and all("acao" in p and "liquidadoNlUsd" in p and "pag" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             echo "Reprocessamento necessario para incorporar fiscal e execucao por acao."
           elif python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
@@ -272,7 +272,15 @@ jobs:
           root = Path('/tmp/siscabw-candidate')
           raw = (root / 'contracts-data.js').read_bytes()
           obj = json.loads(raw.decode('utf-8').split('=', 1)[1].strip().rstrip(';'))
-          assert obj.get('meta', {}).get('fonteExecucaoPorAcao'), 'Fonte de execucao por acao ausente'
+          assert obj.get('meta', {}).get('criterioExecucaoPorAcao') == 'PAG_EXATO_V1', 'Criterio de execucao por PAG ausente'
+          audit = obj.get('execucaoPorAcaoAudit', {})
+          assert set(audit) == {str(c['contrato']).strip() for c in obj.get('records', [])}, 'Auditoria de PAG incompleta'
+          for cid, pos in obj.get('poDetails', {}).items():
+              direct = [p for p in pos if p.get('origemVinculoContrato') == 'PAG']
+              assert all(p.get('pag') == cid for p in direct), 'PAG divergente do contrato: ' + cid
+              assert len({p['po'] for p in direct}) == len(direct), 'PO duplicada: ' + cid
+              assert abs(sum(float(p['valorTotalUsd']) for p in direct) - float(audit[cid]['empenhadoPOUsd'])) < 0.011, 'Auditoria de empenho divergente: ' + cid
+              assert not audit[cid]['poSemAcao'], 'PO empenhada sem acao: ' + cid
           assert all('acao' in p and 'liquidadoNlUsd' in p for items in obj.get('poDetails', {}).values() for p in items), 'Campos de execucao por acao ausentes'
           version = hashlib.sha256(raw).hexdigest()[:16]
           rp_raw = (root / 'rp-data.js').read_bytes()
