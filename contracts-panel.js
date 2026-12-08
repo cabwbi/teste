@@ -188,25 +188,73 @@ function poRowsForContracts(rows){const arr=[]; rows.forEach(r=>{contractPurchas
 
 // Execucao por acao: somente POs vinculadas aos contratos do recorte.
 function contractActionExecution(rows){
-  const byPo=new Map();
-  for(const p of poRowsForContracts(rows)){
-    const key=String(p.po||'').trim();
-    if(key&&!byPo.has(key))byPo.set(key,p);
+  const grouped=new Map(),owners=new Map();
+  let missingSchema=0,invalid=0,ambiguous=0,unclassified=0,excess=0,control=0,linked=0;
+  const seenContracts=new Set();
+  for(const r of rows){
+    const id=String(r.contrato||'').trim();
+    if(seenContracts.has(id))continue;
+    seenContracts.add(id);
+    for(const p of contractPurchaseOrders(r)){
+      const key=String(p.po||'').trim();
+      if(!owners.has(key))owners.set(key,new Set());
+      owners.get(key).add(id);
+    }
   }
-  const grouped=new Map();
-  let missingSchema=0,invalid=0;
-  for(const p of byPo.values()){
-    if(!Object.prototype.hasOwnProperty.call(p,'acao')||!Object.prototype.hasOwnProperty.call(p,'liquidadoNlUsd')){missingSchema++;continue;}
-    const committed=Number(p.valorTotalUsd),paid=Number(p.liquidadoNlUsd);
-    if(!Number.isFinite(committed)||!Number.isFinite(paid)||committed<0||paid<0||paid>committed+0.01){invalid++;continue;}
-    const label=String(p.acao||'').trim().replace(/^(\d+)\.0$/,'$1')||'Não informada';
-    const g=grouped.get(label)||{label,committed:0,paid:0};
-    g.committed+=committed;g.paid+=Math.min(committed,paid);grouped.set(label,g);
+  seenContracts.clear();
+  for(const r of rows){
+    const id=String(r.contrato||'').trim();
+    if(seenContracts.has(id))continue;
+    seenContracts.add(id);
+    const expected=Number(r.totalEmpenhadoUsd||0);
+    let subtotal=0;
+    for(const p of contractPurchaseOrders(r)){
+      const key=String(p.po||'').trim();
+      if(owners.get(key)?.size>1){ambiguous++;continue;}
+      if(!Object.prototype.hasOwnProperty.call(p,'acao')||!Object.prototype.hasOwnProperty.call(p,'liquidadoNlUsd')){missingSchema++;continue;}
+      const committed=Number(p.valorTotalUsd),paid=Number(p.liquidadoNlUsd);
+      if(!Number.isFinite(committed)||!Number.isFinite(paid)||committed<0||paid<0||paid>committed+0.01){invalid++;continue;}
+      if(!committed)continue;
+      const label=String(p.acao||'').trim().replace(/^(\d+)\.0$/,'$1')||'Não informada';
+      const g=grouped.get(label)||{label,committed:0,paid:0,unknown:0};
+      g.committed+=committed;g.paid+=Math.min(committed,paid);grouped.set(label,g);
+      subtotal+=committed;
+    }
+    if(Number.isFinite(expected)&&expected>=0){
+      control+=expected;
+      const delta=expected-subtotal;
+      if(delta>0.01)unclassified+=delta;
+      if(delta< -0.01)excess-=delta;
+    }
+    linked+=subtotal;
   }
-  const result=Array.from(grouped.values()).filter(x=>x.committed>0).map(x=>({...x,open:x.committed-x.paid})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
-  return {rows:result,missingSchema,invalid};
+  const result=Array.from(grouped.values()).map(x=>({...x,open:Math.max(0,x.committed-x.paid)})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
+  if(unclassified>0.01)result.push({label:'Sem detalhamento por PO',rawLabel:true,committed:unclassified,paid:0,open:0,unknown:unclassified});
+  return {rows:result,missingSchema,invalid,ambiguous,unclassified,excess,control,linked};
 }
-function contractActionFigure(items,width){
+function contractRpExecution(rows,source){
+  const data=source?.rpEvolution;
+  if(!Array.isArray(data?.items)||!Number.isFinite(Number(data.currentYear)))return {available:false,rows:[]};
+  const ids=new Set(rows.map(r=>String(r.contrato||'').trim()).filter(Boolean));
+  const grouped=new Map(),seen=new Set();
+  let invalid=0;
+  for(const p of data.items){
+    if(!ids.has(String(p.pag||'').trim()))continue;
+    const po=String(p.po||'').trim(),year=Number(p.anoEmpenho);
+    if(!po||seen.has(po)){invalid++;continue;}
+    seen.add(po);
+    const saldo=Number(p.saldoAtualUsd),months=p.liquidacoes2026;
+    if(!Number.isFinite(year)||year>=Number(data.currentYear)||!Number.isFinite(saldo)||saldo<0||!Array.isArray(months)||months.length!==12||months.some(v=>!Number.isFinite(Number(v)))){invalid++;continue;}
+    const liquidado=months.reduce((sum,v)=>sum+Number(v),0);
+    if(liquidado<0){invalid++;continue;}
+    const g=grouped.get(year)||{label:'Empenhos de '+year,rawLabel:true,committed:0,paid:0,open:0,unknown:0};
+    g.open+=saldo;g.paid+=liquidado;g.committed+=saldo+liquidado;grouped.set(year,g);
+  }
+  const items=[...grouped.values()].filter(x=>x.committed>0).sort((a,b)=>a.label.localeCompare(b.label));
+  const total=items.reduce((a,x)=>({committed:a.committed+x.committed,paid:a.paid+x.paid,open:a.open+x.open}),{committed:0,paid:0,open:0});
+  return {available:true,rows:items,total,year:data.currentYear,invalid};
+}
+function contractActionFigure(items,width,kind){
   const compact=width<620, narrow=width<420, tiny=width<310;
   const fontSize=tiny?10:compact?11:13;
   const rowHeight=narrow?112:compact?94:88;
@@ -215,11 +263,12 @@ function contractActionFigure(items,width){
   const y=items.map((_,i)=>i-0.06);
   const pct=(v,t)=>100*v/t;
   const format=v=>v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';
-  const labels=items.map(x=>x.label==='Não informada'?'Ação não informada':'Ação '+x.label);
+  const labels=items.map(x=>x.rawLabel?x.label:x.label==='Não informada'?'Ação não informada':'Ação '+x.label);
   const series=[
-    {name:'Empenhado e não liquidado',short:'Não liquidado',key:'open',color:'#2878b8',ink:'#12568b',inside:'#ffffff'},
-    {name:'Liquidado e pago',short:'Liquidado',key:'paid',color:'#73b9e6',ink:'#17496a',inside:'#153b58'}
+    {name:kind==='rp'?'Saldo de RP':'Empenhado e não liquidado',short:kind==='rp'?'Saldo RP':'Não liquidado',key:'open',color:'#2878b8',ink:'#12568b',inside:'#ffffff'},
+    {name:kind==='rp'?'Liquidado no exercício':'Liquidado e pago',short:'Liquidado',key:'paid',color:'#73b9e6',ink:'#17496a',inside:'#153b58'}
   ];
+  if(items.some(x=>x.unknown>0)){series.push({name:'Execução sem detalhamento por PO',short:'Sem detalhe',key:'unknown',color:'#94a3b8',ink:'#475569',inside:'#13233f'});margin.t+=compact?26:24;}
   const traces=series.map(s=>({type:'bar',orientation:'h',name:s.name,y,x:items.map(x=>pct(x[s.key],x.committed)),width:0.25,customdata:items.map((x,i)=>[labels[i],money(x[s.key]),money(x.committed),format(pct(x[s.key],x.committed))]),marker:{color:s.color},hovertemplate:'%{customdata[0]}<br>'+s.name+': %{customdata[1]}<br>Total empenhado: %{customdata[2]}<br>Participação: %{customdata[3]}<extra></extra>'}));
   const annotations=[];
   function label(text,x,y,xanchor,color,size){
@@ -234,16 +283,17 @@ function contractActionFigure(items,width){
     }
     let offset=0;
     series.forEach((s,j)=>{
-      const v=pct(item[s.key],item.committed),value=format(v);
+      const v=pct(item[s.key]||0,item.committed),value=format(v);
+      if(item.unknown>0&&s.key!=='unknown'||!item.unknown&&s.key==='unknown')return;
       if(!compact && v/100*plotWidth>=Math.max(70,value.length*fontSize*0.65+12)){
         label('<b>'+value+'</b>',offset+v/2,y[i],'center',s.inside,fontSize);
       }else{
-        label('<b>'+s.short+': '+value+'</b>',j===0?0:100,i-0.34,j===0?'left':'right',s.ink,fontSize);
+        label('<b>'+s.short+': '+value+'</b>',j===0||s.key==='unknown'?0:100,i-0.34,j===0||s.key==='unknown'?'left':'right',s.ink,fontSize);
       }
       offset+=v;
     });
   });
-  return {data:traces,layout:{width,height:margin.t+margin.b+Math.max(1,items.length)*rowHeight,autosize:false,barmode:'stack',bargap:0.55,margin,font:{family:'Arial, sans-serif',size:fontSize,color:'#183b61'},xaxis:{range:[0,100],tickmode:'array',tickvals:compact?[0,50,100]:[0,25,50,75,100],ticksuffix:'%',tickfont:{size:fontSize},title:{text:'Percentual do valor empenhado',font:{size:fontSize},standoff:12},fixedrange:true,showgrid:true,gridcolor:'#e4edf5',zeroline:false,automargin:false},yaxis:{type:'linear',range:[-0.5,items.length-0.5],showticklabels:false,showgrid:false,zeroline:false,fixedrange:true},annotations,legend:{orientation:compact?'v':'h',x:compact?0:0.5,xanchor:compact?'left':'center',y:1,yanchor:'bottom',font:{size:fontSize},traceorder:'normal',itemclick:false,itemdoubleclick:false},hoverlabel:{namelength:-1},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'#fff'}};
+  return {data:traces,layout:{width,height:margin.t+margin.b+Math.max(1,items.length)*rowHeight,autosize:false,barmode:'stack',bargap:0.55,margin,font:{family:'Arial, sans-serif',size:fontSize,color:'#183b61'},xaxis:{range:[0,100],tickmode:'array',tickvals:compact?[0,50,100]:[0,25,50,75,100],ticksuffix:'%',tickfont:{size:fontSize},title:{text:kind==='rp'?'Percentual da inscrição inicial de RP':'Percentual do valor empenhado',font:{size:fontSize},standoff:12},fixedrange:true,showgrid:true,gridcolor:'#e4edf5',zeroline:false,automargin:false},yaxis:{type:'linear',range:[-0.5,items.length-0.5],showticklabels:false,showgrid:false,zeroline:false,fixedrange:true},annotations,legend:{orientation:compact?'v':'h',x:compact?0:0.5,xanchor:compact?'left':'center',y:1,yanchor:'bottom',font:{size:fontSize},traceorder:'normal',itemclick:false,itemdoubleclick:false},hoverlabel:{namelength:-1},paper_bgcolor:'rgba(0,0,0,0)',plot_bgcolor:'#fff'}};
 }
 function drawContractActionChart(rows,cat){
   if(!['administrativos','finalisticos'].includes(cat))return;
@@ -251,19 +301,21 @@ function drawContractActionChart(rows,cat){
   if(!section){
     const anchor=$('#contractsValueChart')?.closest('.contracts-table-card');
     if(!anchor)return;
-    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-wrap:wrap;align-items:baseline;gap:6px 16px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos e liquidações das POs vinculadas aos contratos filtrados · até 10 principais ações</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
+    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos dos contratos filtrados, discriminados por ação quando identificável</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
     section=$('#contractActionExecutionSection');
   }
   const el=$('#contractActionExecutionChart'),note=$('#contractActionExecutionNote');
   const result=contractActionExecution(rows);
-  note.textContent='Base: valor empenhado das POs e pagamentos registrados nas NL, em USD. O crédito não empenhado não é atribuído ao contrato sem vínculo específico na fonte.'+(result.invalid?' '+num(result.invalid)+' PO(s) com divergência financeira excluída(s) do gráfico.':'')+(result.rows.length>10?' Exibidas 10 de '+num(result.rows.length)+' ações.':'');
-  if(result.missingSchema||!result.rows.length||!window.Plotly){
+  note.textContent='Controle financeiro: '+money(result.control)+' · POs com detalhamento válido: '+money(result.linked)+'.'+(result.unclassified>0.01?' Diferença sem detalhamento por PO: '+money(result.unclassified)+'. A ação e a liquidação por NL não podem ser comprovadas para esse valor.':'')+(result.excess>0.01?' Atenção: POs excedem o controle de um ou mais contratos em '+money(result.excess)+'; valores originais preservados.':'')+(result.invalid||result.missingSchema||result.ambiguous?' POs sem detalhe válido ou com vínculo ambíguo foram excluídas da classificação por ação.':'');
+  if(!result.rows.length||!window.Plotly){
     el.__cabwActionItems=null; el.__cabwActionWidth=0;
     if(window.Plotly&&el.data)Plotly.purge(el);
     el.innerHTML='<p style="padding:24px;color:#52647d">'+(result.missingSchema?'Aguardando publicação dos dados de ação e liquidação por PO.':!window.Plotly?'Gráfico indisponível.':'Nenhuma PO com execução financeira no recorte selecionado.')+'</p>';
     return;
   }
-  el.__cabwActionItems=result.rows.slice(0,10).reverse();
+  if(!el.data)el.replaceChildren();
+  el.__cabwActionItems=result.rows.slice().reverse();
+  el.__cabwChartKind='action';
   el.__cabwActionWidth=0;
   if(!el.__cabwActionResize){
     const schedule=()=>{
@@ -284,14 +336,14 @@ function renderContractActionFigure(el){
   const width=Math.floor(el.clientWidth);
   if(width<1||width===el.__cabwActionWidth)return;
   el.__cabwActionWidth=width;
-  const fig=contractActionFigure(el.__cabwActionItems,width);
+  const fig=contractActionFigure(el.__cabwActionItems,width,el.__cabwChartKind);
   el.__cabwActionRender=Plotly.react(el,fig.data,fig.layout,{displayModeBar:false,responsive:false});
   Promise.resolve(el.__cabwActionRender).catch(e=>{el.__cabwActionWidth=0;console.error('CABW action chart error',e);});
 }
-async function getContractActionChartImage(){
-  const el=$('#contractActionExecutionChart');
+async function getContractActionChartImage(id='contractActionExecutionChart'){
+  const el=$('#'+id);
   if(!el||!window.Plotly||!el.__cabwActionItems)return '';
-  const fig=contractActionFigure(el.__cabwActionItems,1100);
+  const fig=contractActionFigure(el.__cabwActionItems,1100,el.__cabwChartKind);
   const exportEl=document.createElement('div');
   exportEl.style.cssText='position:fixed;left:-20000px;top:0;width:1100px;pointer-events:none';
   document.body.appendChild(exportEl);
@@ -299,6 +351,34 @@ async function getContractActionChartImage(){
     await Plotly.newPlot(exportEl,fig.data,fig.layout,{displayModeBar:false,staticPlot:true});
     return await Plotly.toImage(exportEl,{format:'png',width:1100,height:fig.layout.height,scale:1.5});
   }catch(e){return '';}finally{Plotly.purge(exportEl);exportEl.remove();}
+}
+
+function drawContractRpChart(rows,cat){
+  if(!['administrativos','finalisticos'].includes(cat))return;
+  let section=$('#contractRpExecutionSection');
+  if(!section){
+    const anchor=$('#contractActionExecutionSection');
+    if(!anchor)return;
+    anchor.insertAdjacentHTML('afterend','<section id="contractRpExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução de restos a pagar"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2>Execução de restos a pagar</h2><span>Inscrição inicial, liquidação no exercício e saldo atual dos RP vinculados aos contratos filtrados, por ano de empenho</span></div><div id="contractRpExecutionChart" style="width:100%;min-width:0;max-width:100%;min-height:120px"></div><p id="contractRpExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px;overflow-wrap:anywhere"></p></section>');
+    section=$('#contractRpExecutionSection');
+  }
+  const el=$('#contractRpExecutionChart'),note=$('#contractRpExecutionNote'),result=contractRpExecution(rows,window.CABW_RP_DATA);
+  note.textContent=result.available?'Exercício '+result.year+' · Inscrição inicial: '+money(result.total.committed)+' · Liquidado: '+money(result.total.paid)+' ('+(result.total.committed?100*result.total.paid/result.total.committed:0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%) · Saldo atual: '+money(result.total.open)+'. Base: painel de RP; inscrição reconstruída por saldo atual mais liquidações no exercício, vínculo pelo PAG do contrato.'+(result.invalid?' Atenção: '+num(result.invalid)+' registro(s) inválido(s) excluído(s).':''):'Base de RP indisponível; não é possível afirmar saldo zero.';
+  if(!window.Plotly||!result.available||!result.rows.length){
+    el.__cabwActionItems=null;el.__cabwActionWidth=0;
+    if(window.Plotly&&el.data)Plotly.purge(el);
+    el.innerHTML='<p style="padding:24px;color:#52647d">'+(!window.Plotly?'Gráfico indisponível.':!result.available?'Aguardando a base de restos a pagar.':'Nenhum RP identificado para os contratos filtrados.')+'</p>';
+    return;
+  }
+  if(!el.data)el.replaceChildren();
+  el.__cabwActionItems=result.rows.slice().reverse();
+  el.__cabwChartKind='rp';el.__cabwActionWidth=0;
+  if(!el.__cabwActionResize){
+    const schedule=()=>{if(el.__cabwActionFrame)return;el.__cabwActionFrame=requestAnimationFrame(()=>{el.__cabwActionFrame=0;renderContractActionFigure(el);});};
+    el.__cabwActionResize=typeof ResizeObserver==='function'?new ResizeObserver(schedule):schedule;
+    if(typeof ResizeObserver==='function')el.__cabwActionResize.observe(el);else window.addEventListener('resize',schedule);
+  }
+  renderContractActionFigure(el);
 }
 
 function ensureInvoiceMonthlySection(){let sec=$('#contractsInvoiceMonthlySection'); if(sec)return sec; const tableSec=$('#contractsTable')?.closest('.contracts-table-card'); if(!tableSec)return null; tableSec.insertAdjacentHTML('afterend','<section class="contracts-table-card" id="contractsInvoiceMonthlySection" aria-label="Faturamento mensal por contrato"><div class="contracts-table-toolbar"><h2>Faturamento mensal por PO associada</h2><span>Valores faturados por mês nas POs vinculadas aos contratos filtrados</span></div><div class="contracts-invoice-chart-wrap" style="position:relative;width:100%;min-height:440px"><div id="contractsInvoiceMonthlyChart" style="min-height:420px;width:100%"></div><aside id="contractsInvoiceAverageBox" aria-label="Média mensal faturada"></aside></div></section>'); return $('#contractsInvoiceMonthlySection');}
@@ -415,11 +495,11 @@ async function getInvoiceMonthlyChartImage(){const el=$('#contractsInvoiceMonthl
 function contractReportStyles(){return `<style>body{font-family:Arial,Helvetica,sans-serif;color:#0a2450;margin:32px;}h1{font-size:28px;margin:0 0 6px;color:#00265f;}h2{font-size:18px;color:#00265f;border-bottom:2px solid #ffd200;padding-bottom:6px;margin-top:24px;}p{text-align:justify;line-height:1.45}.meta{color:#52627a;margin-bottom:18px}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:18px 0}.card{border:1px solid #d9e2ef;border-radius:12px;padding:12px;background:#f8fbff}.card span{display:block;font-size:12px;color:#52627a;font-weight:700}.card strong{display:block;font-size:18px;color:#00265f;margin-top:4px}.chart{width:100%;max-width:900px;margin:12px auto;display:block;border:1px solid #e1e8f2;border-radius:8px}.report-filter-table,table{border-collapse:collapse;width:100%;font-size:11px}.report-filter-table th{width:190px;text-align:left;background:#eef3fa}th,td{border:1px solid #d9e2ef;padding:6px;vertical-align:top}thead th{background:#003b7a;color:#fff}.po-total-row td,.po-total-row th{font-weight:800!important;background:#eef3fa!important;color:#00265f!important}.text-right{text-align:right}.risk{background:#fff5d6}.contract-risk-chip{display:inline-flex;padding:4px 8px;border-radius:999px;font-weight:800;white-space:nowrap}.contract-risk-chip--critico{background:#b91c1c;color:#fff}.contract-risk-chip--atencao{background:#ffd200;color:#4a3a00}.contract-risk-chip--normal{background:#003b7a;color:#fff}.contract-risk-chip--sem-data{background:#e5e7eb;color:#374151}.contract-row--vencido td{background:#f8d7da!important}.contract-row--ate-90 td{background:#fff3cd!important}.contract-row--ate-150 td{background:#fff8e1!important}.contract-row--sem-data td{background:#eef1f5!important}.print-actions{position:sticky;top:0;background:#fff;padding:8px 0;margin-bottom:12px}.print-actions button{background:#003b7a;color:#fff;border:0;border-radius:8px;padding:10px 14px;font-weight:700}@media print{.print-actions{display:none}.chart{page-break-inside:avoid}body{margin:16mm}.cards{grid-template-columns:repeat(2,1fr)}table{font-size:9px}} </style>`;}
 function contractSelectedFiltersHtml(){const rows=$all('.cabw-multi-dropdown').map(w=>{const label=w.closest('label')?.querySelector('span')?.textContent?.trim()||'Filtro'; const val=w.querySelector('.cabw-multi-button')?.textContent?.trim()||'Todas as opções'; return `<tr><th>${esc(label)}</th><td>${esc(val)}</td></tr>`;}); const search=$('#filterContratoSearch')?.value?.trim(); if(search) rows.push(`<tr><th>Busca geral</th><td>${esc(search)}</td></tr>`); return rows.length?`<table class="report-filter-table"><tbody>${rows.join('')}</tbody></table>`:'<p>Sem filtros específicos selecionados.</p>';}
 async function generateContractsReport(){
-  const cat=document.body.getAttribute('data-contract-category'); const base=catRows(cat); const f=filters(); const rows=base.filter(r=>rowMatches(r,f,cat)); const a=agg(rows); const chart=await getContractChartImage(); const invoiceChart=await getInvoiceMonthlyChartImage(); const actionChart=await getContractActionChartImage();
+  const cat=document.body.getAttribute('data-contract-category'); const base=catRows(cat); const f=filters(); const rows=base.filter(r=>rowMatches(r,f,cat)); const a=agg(rows); const chart=await getContractChartImage(); const invoiceChart=await getInvoiceMonthlyChartImage(); const actionChart=await getContractActionChartImage(); const rpChart=await getContractActionChartImage('contractRpExecutionChart'); const actionNote=$('#contractActionExecutionNote')?.textContent||''; const rpNote=$('#contractRpExecutionNote')?.textContent||'';
   const title=$('#contract-section-title')?.textContent?.trim()||'Contratos';
   const reportRows=sortByDueDate(rows);
   const bodyRows=reportRows.map(r=>`<tr class="contract-row--${dueSeverity(r)} ${risk(r)?'risk':''}"><td>${riskColumnHtml(r)}</td><td>${esc(r.contrato)}</td><td>${esc(r.numero)}</td><td>${esc(r.unidade)}</td><td>${esc(cat==='finalisticos'?r.tipoOrdenacao:r.ordenadorDespesa)}</td><td>${esc(r.grandComando)}</td><td>${esc(r.empresa)}</td><td>${esc(r.objetoResumo)}</td><td>${esc(r.moeda)}</td><td class="text-right">${money(r.valorContrato)}</td><td class="text-right">${money(r.totalEmpenhadoUsd)}</td><td class="text-right">${money(r.totalFaturadoUsd)}</td><td class="text-right">${money(r.valorAEmpenhar)}</td><td>${dateBr(r.dataFinal)}</td><td>${esc(vigenciaBucket(r))} ${risk(r)?risk(r):''}</td></tr>`).join('');
-  const html=`<!doctype html><html><head><meta charset="utf-8"><title>Relatório - ${esc(title)}</title>${contractReportStyles()}</head><body><div class="print-actions"><button onclick="window.print()">Imprimir / salvar PDF</button></div><h1>Relatório Gerencial - ${esc(title)}</h1><div class="meta">Gerado em ${new Date().toLocaleString('pt-BR')} com base nos filtros aplicados no painel.</div><p>Este relatório apresenta os contratos filtrados, seus principais indicadores financeiros, situação de vigência e detalhamento gerencial para acompanhamento da execução contratual.</p><h2>Filtros aplicados</h2>${contractSelectedFiltersHtml()}<h2>Indicadores</h2><div class="cards"><div class="card"><span>Contratos</span><strong>${num(a.count)}</strong></div><div class="card"><span>Valor contratado</span><strong>${money(a.value)}</strong></div><div class="card"><span>Total empenhado USD</span><strong>${money(a.paid)}</strong></div><div class="card"><span>Total faturado USD</span><strong>${money(a.billed)}</strong></div></div><h2>Gráfico de valores</h2>${chart?`<img class="chart" src="${chart}">`:'<p>Gráfico indisponível.</p>'}${actionChart?`<h2>Execução por ação orçamentária</h2><img class="chart" src="${actionChart}"><p>Percentual sobre o valor empenhado das POs vinculadas, sem rateio de crédito não empenhado.</p>`:""}<h2>Tabela detalhada de contratos</h2><table><thead><tr><th>Risco / prazo</th><th>Contrato</th><th>Número</th><th>Unidade</th><th>Ordenação</th><th>Grande Comando</th><th>Empresa</th><th>Objeto</th><th>Moeda</th><th>Valor</th><th>Empenhado USD</th><th>Faturado USD</th><th>Disp. empenho</th><th>Fim vigência</th><th>Situação</th></tr></thead><tbody>${bodyRows||'<tr><td colspan="15">Nenhum contrato encontrado.</td></tr>'}</tbody></table><h2>Faturamento mensal por PO associada</h2>${invoiceChart?`<img class="chart" src="${invoiceChart}">`:'<p>Gráfico mensal indisponível.</p>'}<h2>Detalhamento por PO</h2>${poDetailsTableHtml(rows,true)}</body></html>`;
+  const html=`<!doctype html><html><head><meta charset="utf-8"><title>Relatório - ${esc(title)}</title>${contractReportStyles()}</head><body><div class="print-actions"><button onclick="window.print()">Imprimir / salvar PDF</button></div><h1>Relatório Gerencial - ${esc(title)}</h1><div class="meta">Gerado em ${new Date().toLocaleString('pt-BR')} com base nos filtros aplicados no painel.</div><p>Este relatório apresenta os contratos filtrados, seus principais indicadores financeiros, situação de vigência e detalhamento gerencial para acompanhamento da execução contratual.</p><h2>Filtros aplicados</h2>${contractSelectedFiltersHtml()}<h2>Indicadores</h2><div class="cards"><div class="card"><span>Contratos</span><strong>${num(a.count)}</strong></div><div class="card"><span>Valor contratado</span><strong>${money(a.value)}</strong></div><div class="card"><span>Total empenhado USD</span><strong>${money(a.paid)}</strong></div><div class="card"><span>Total faturado USD</span><strong>${money(a.billed)}</strong></div></div><h2>Gráfico de valores</h2>${chart?`<img class="chart" src="${chart}">`:'<p>Gráfico indisponível.</p>'}${actionChart?`<h2>Execução por ação orçamentária</h2><img class="chart" src="${actionChart}"><p>${esc(actionNote)}</p>`:""}${rpChart?`<h2>Execução de restos a pagar</h2><img class="chart" src="${rpChart}"><p>${esc(rpNote)}</p>`:rpNote?`<h2>Execução de restos a pagar</h2><p>${esc(rpNote)}</p>`:""}<h2>Tabela detalhada de contratos</h2><table><thead><tr><th>Risco / prazo</th><th>Contrato</th><th>Número</th><th>Unidade</th><th>Ordenação</th><th>Grande Comando</th><th>Empresa</th><th>Objeto</th><th>Moeda</th><th>Valor</th><th>Empenhado USD</th><th>Faturado USD</th><th>Disp. empenho</th><th>Fim vigência</th><th>Situação</th></tr></thead><tbody>${bodyRows||'<tr><td colspan="15">Nenhum contrato encontrado.</td></tr>'}</tbody></table><h2>Faturamento mensal por PO associada</h2>${invoiceChart?`<img class="chart" src="${invoiceChart}">`:'<p>Gráfico mensal indisponível.</p>'}<h2>Detalhamento por PO</h2>${poDetailsTableHtml(rows,true)}</body></html>`;
   const w=window.open('','_blank'); if(!w){alert('Autorize pop-ups para gerar o relatório.'); return;} w.document.open(); w.document.write(html); w.document.close();
 }
 
@@ -634,7 +714,7 @@ function generateAccountabilityReport(){
 }
 
 function renderOverview(){const rootEl=document.querySelector('[data-contract-overview]'); if(!rootEl)return; const all=agg(records); $('[data-all-contracts-count]')&&($('[data-all-contracts-count]').textContent=num(all.count)); $('[data-all-contracts-paid]')&&($('[data-all-contracts-paid]').textContent=money(all.paid)+' empenhados'); $all('[data-contract-summary]').forEach(card=>{const cat=card.getAttribute('data-contract-summary'); const a=agg(catRows(cat)); $('[data-summary-count]',card)&&($('[data-summary-count]',card).textContent=num(a.count)); $('[data-summary-value]',card)&&($('[data-summary-value]',card).textContent=money(a.value)); $('[data-summary-paid]',card)&&($('[data-summary-paid]',card).textContent=money(a.paid));});}
-function renderPanel(){const cat=document.body.getAttribute('data-contract-category'); if(!cat)return; const base=catRows(cat); $('#contract-section-title')&&($('#contract-section-title').textContent={administrativos:'Contratos Administrativos',finalisticos:'Contratos Finalísticos',fms:'FMS (Foreign Military Sales)'}[cat]||'Contratos'); populateFilters(base,cat); ensureAccountabilityButton(); function refresh(){const f=filters(); const rows=base.filter(r=>rowMatches(r,f,cat)); const a=agg(rows); $('[data-kpi="count"]')&&($('[data-kpi="count"]').textContent=num(a.count)); $('[data-kpi="value"]')&&($('[data-kpi="value"]').textContent=money(a.value)); $('[data-kpi="paidUsd"]')&&($('[data-kpi="paidUsd"]').textContent=money(a.paid)); $('[data-kpi="billedUsd"]')&&($('[data-kpi="billedUsd"]').textContent=money(a.billed)); const count=$('#contractsTableCount'); if(count) count.textContent=num(rows.length)+' contrato(s) · ordenados por vencimento mais próximo'; const tb=$('#contractsTable tbody'); if(tb){const displayRows=sortByDueDate(rows); tb.innerHTML=displayRows.map(r=>`<tr class="contract-row--${dueSeverity(r)} ${risk(r)?'contract-risk-row':''}"><td>${riskColumnHtml(r)}</td><td>${esc(r.contrato)}</td><td>${esc(r.numero)}</td><td>${esc(r.unidade)}</td><td>${esc(cat==='finalisticos'?r.tipoOrdenacao:r.ordenadorDespesa)}</td><td><strong class="contract-gc-chip">${esc(r.grandComando||'—')}</strong></td><td>${esc(r.empresa)}</td><td class="contracts-object-cell">${esc(r.objetoResumo)}</td><td>${esc(r.moeda)}</td><td class="text-right">${money(r.valorContrato)}</td><td class="text-right">${money(r.totalEmpenhadoUsd)}</td><td class="text-right">${money(r.totalFaturadoUsd)}</td><td class="text-right">${money(r.valorAEmpenhar)}</td><td class="contract-date-cell">${dateBr(r.dataFinal)}</td><td>${dueStatusHtml(r)}</td></tr>`).join('');} drawChart(rows); drawContractActionChart(rows,cat); drawInvoiceMonthlyChart(rows); renderPoDetails(rows);} $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(el=>el.addEventListener('change',refresh)); $('#filterContratoSearch')?.addEventListener('input',refresh); $('#resetContractFilters')?.addEventListener('click',()=>{ $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(sel=>Array.from(sel.options).forEach(o=>o.selected=false)); updateAllCabwMultis(); if($('#filterContratoSearch'))$('#filterContratoSearch').value=''; refresh();}); const regular=$('#generateContractsReport'); regular?.addEventListener('click',generateContractsReport); if(regular)regular.__cabwReportBound=true; $('#generateAccountabilityReport')?.addEventListener('click',generateAccountabilityReport); refresh();}
-window.CABW_CONTRACTS_PANEL_TEST={contractActionExecution,contractPurchaseOrders,contractPoBalance,contractMonthlyHistoryHtml,contractLiquidationTableHtml,contractLiquidationViewsHtml,closedMonthsAverage,autonomyEstimate,accountabilityOmInfo,accountabilityOmOrder,accountabilityContractHtml,accountabilityStyles,accountabilityRowsForCategory,sortAccountabilityRows,accountabilityDropdownOptions,administrativeAccountabilityOrder,accountabilityNavigationScript,accountabilityReportHtml,contractOccurrencesHtml,occurrenceMonthKey,occurrenceMonthLabel,chartMoney,monthlyInvoiceForRows,monthlyDataForOm,monthlyOmOptions,contractOmOptions,monthlyAverageStats,monthlyScaleMax,monthlyChartVariant};
+function renderPanel(){const cat=document.body.getAttribute('data-contract-category'); if(!cat)return; const base=catRows(cat); $('#contract-section-title')&&($('#contract-section-title').textContent={administrativos:'Contratos Administrativos',finalisticos:'Contratos Finalísticos',fms:'FMS (Foreign Military Sales)'}[cat]||'Contratos'); populateFilters(base,cat); ensureAccountabilityButton(); function refresh(){const f=filters(); const rows=base.filter(r=>rowMatches(r,f,cat)); const a=agg(rows); $('[data-kpi="count"]')&&($('[data-kpi="count"]').textContent=num(a.count)); $('[data-kpi="value"]')&&($('[data-kpi="value"]').textContent=money(a.value)); $('[data-kpi="paidUsd"]')&&($('[data-kpi="paidUsd"]').textContent=money(a.paid)); $('[data-kpi="billedUsd"]')&&($('[data-kpi="billedUsd"]').textContent=money(a.billed)); const count=$('#contractsTableCount'); if(count) count.textContent=num(rows.length)+' contrato(s) · ordenados por vencimento mais próximo'; const tb=$('#contractsTable tbody'); if(tb){const displayRows=sortByDueDate(rows); tb.innerHTML=displayRows.map(r=>`<tr class="contract-row--${dueSeverity(r)} ${risk(r)?'contract-risk-row':''}"><td>${riskColumnHtml(r)}</td><td>${esc(r.contrato)}</td><td>${esc(r.numero)}</td><td>${esc(r.unidade)}</td><td>${esc(cat==='finalisticos'?r.tipoOrdenacao:r.ordenadorDespesa)}</td><td><strong class="contract-gc-chip">${esc(r.grandComando||'—')}</strong></td><td>${esc(r.empresa)}</td><td class="contracts-object-cell">${esc(r.objetoResumo)}</td><td>${esc(r.moeda)}</td><td class="text-right">${money(r.valorContrato)}</td><td class="text-right">${money(r.totalEmpenhadoUsd)}</td><td class="text-right">${money(r.totalFaturadoUsd)}</td><td class="text-right">${money(r.valorAEmpenhar)}</td><td class="contract-date-cell">${dateBr(r.dataFinal)}</td><td>${dueStatusHtml(r)}</td></tr>`).join('');} drawChart(rows); drawContractActionChart(rows,cat); drawContractRpChart(rows,cat); drawInvoiceMonthlyChart(rows); renderPoDetails(rows);} $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(el=>el.addEventListener('change',refresh)); $('#filterContratoSearch')?.addEventListener('input',refresh); $('#resetContractFilters')?.addEventListener('click',()=>{ $all('#filterNumeroContrato,#filterEmpresa,#filterUnidade,#filterGrandeComando,#filterOrdenador,#filterAcao,#filterMoeda,#filterStatus,#filterValueRange').forEach(sel=>Array.from(sel.options).forEach(o=>o.selected=false)); updateAllCabwMultis(); if($('#filterContratoSearch'))$('#filterContratoSearch').value=''; refresh();}); const regular=$('#generateContractsReport'); regular?.addEventListener('click',generateContractsReport); if(regular)regular.__cabwReportBound=true; $('#generateAccountabilityReport')?.addEventListener('click',generateAccountabilityReport); refresh();}
+window.CABW_CONTRACTS_PANEL_TEST={contractActionExecution,contractRpExecution,contractPurchaseOrders,contractPoBalance,contractMonthlyHistoryHtml,contractLiquidationTableHtml,contractLiquidationViewsHtml,closedMonthsAverage,autonomyEstimate,accountabilityOmInfo,accountabilityOmOrder,accountabilityContractHtml,accountabilityStyles,accountabilityRowsForCategory,sortAccountabilityRows,accountabilityDropdownOptions,administrativeAccountabilityOrder,accountabilityNavigationScript,accountabilityReportHtml,contractOccurrencesHtml,occurrenceMonthKey,occurrenceMonthLabel,chartMoney,monthlyInvoiceForRows,monthlyDataForOm,monthlyOmOptions,contractOmOptions,monthlyAverageStats,monthlyScaleMax,monthlyChartVariant};
 document.addEventListener('DOMContentLoaded',()=>{try{renderOverview();renderPanel();}catch(e){console.error('CABW contracts panel error',e);}});
 })();
