@@ -188,49 +188,46 @@ function poRowsForContracts(rows){const arr=[]; rows.forEach(r=>{contractPurchas
 
 // Execucao por acao: somente POs vinculadas aos contratos do recorte.
 function contractActionExecution(rows){
-  const grouped=new Map(),owners=new Map();
-  let missingSchema=0,invalid=0,ambiguous=0,unclassified=0,excess=0,control=0,linked=0;
-  const seenContracts=new Set();
+  const normalize=v=>String(v??'').trim().replace(/^(\d+)\.0+$/,'$1');
+  const grouped=new Map(),seenContracts=new Set(),seenPo=new Set();
+  let missingSchema=0,invalid=0,ambiguous=0,missingAction=0,unclassified=0,excess=0,control=0,linked=0,sourceTotal=0,poCount=0,adjustedNl=0;
   for(const r of rows){
-    const id=String(r.contrato||'').trim();
-    if(seenContracts.has(id))continue;
-    seenContracts.add(id);
-    for(const p of contractPurchaseOrders(r)){
-      const key=String(p.po||'').trim();
-      if(!owners.has(key))owners.set(key,new Set());
-      owners.get(key).add(id);
-    }
-  }
-  seenContracts.clear();
-  for(const r of rows){
-    const id=String(r.contrato||'').trim();
-    if(seenContracts.has(id))continue;
+    const id=normalize(r.contrato);
+    if(!id||seenContracts.has(id))continue;
     seenContracts.add(id);
     const expected=Number(r.totalEmpenhadoUsd||0);
     let subtotal=0;
     for(const p of contractPurchaseOrders(r)){
-      const key=String(p.po||'').trim();
-      if(owners.get(key)?.size>1){ambiguous++;continue;}
-      if(!Object.prototype.hasOwnProperty.call(p,'acao')||!Object.prototype.hasOwnProperty.call(p,'liquidadoNlUsd')){missingSchema++;continue;}
-      const committed=Number(p.valorTotalUsd),paid=Number(p.liquidadoNlUsd);
-      if(!Number.isFinite(committed)||!Number.isFinite(paid)||committed<0||paid<0||paid>committed+0.01){invalid++;continue;}
-      if(!committed)continue;
-      const label=String(p.acao||'').trim().replace(/^(\d+)\.0$/,'$1')||'Não informada';
-      const g=grouped.get(label)||{label,committed:0,paid:0,unknown:0};
-      g.committed+=committed;g.paid+=Math.min(committed,paid);grouped.set(label,g);
+      // Existing datasets explicitly marked the PAG origin before the raw PAG field was added.
+      if(p.origemVinculoContrato!=='PAG'||(Object.hasOwn(p,'pag')&&normalize(p.pag)!==id))continue;
+      const key=normalize(p.po);
+      if(!key||seenPo.has(key)){ambiguous++;continue;}
+      seenPo.add(key);poCount++;
+      const committed=Number(p.valorTotalUsd);
+      if(!Number.isFinite(committed)||committed<0){invalid++;continue;}
       subtotal+=committed;
+      if(!committed)continue;
+      const label=normalize(p.acao);
+      if(!label){missingAction++;continue;}
+      if(!Object.hasOwn(p,'liquidadoNlUsd')||!Number.isFinite(Number(p.liquidadoNlUsd))){missingSchema++;continue;}
+      const nl=Number(p.liquidadoNlUsd);
+      if(nl<0||nl>committed+0.01)adjustedNl++;
+      // Keep the commitment; cap the displayed execution at the PO amount, with an explicit warning.
+      const paid=Math.min(committed,Math.max(0,nl));
+      const g=grouped.get(label)||{label,committed:0,paid:0,unknown:0};
+      g.committed+=committed;g.paid+=paid;grouped.set(label,g);
+      linked+=committed;
     }
+    sourceTotal+=subtotal;
     if(Number.isFinite(expected)&&expected>=0){
       control+=expected;
       const delta=expected-subtotal;
       if(delta>0.01)unclassified+=delta;
       if(delta< -0.01)excess-=delta;
     }
-    linked+=subtotal;
   }
   const result=Array.from(grouped.values()).map(x=>({...x,open:Math.max(0,x.committed-x.paid)})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
-  if(unclassified>0.01)result.push({label:'Sem detalhamento por PO',rawLabel:true,committed:unclassified,paid:0,open:0,unknown:unclassified});
-  return {rows:result,missingSchema,invalid,ambiguous,unclassified,excess,control,linked};
+  return {rows:result,missingSchema,invalid,ambiguous,missingAction,unclassified,excess,control,linked,sourceTotal,poCount,adjustedNl};
 }
 function contractRpExecution(rows,source){
   const data=source?.rpEvolution;
@@ -301,12 +298,12 @@ function drawContractActionChart(rows,cat){
   if(!section){
     const anchor=$('#contractsValueChart')?.closest('.contracts-table-card');
     if(!anchor)return;
-    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos dos contratos filtrados, discriminados por ação quando identificável</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
+    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos das POs vinculadas pelo PAG dos contratos filtrados, por ação orçamentária</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
     section=$('#contractActionExecutionSection');
   }
   const el=$('#contractActionExecutionChart'),note=$('#contractActionExecutionNote');
   const result=contractActionExecution(rows);
-  note.textContent='Controle financeiro: '+money(result.control)+' · POs com detalhamento válido: '+money(result.linked)+'.'+(result.unclassified>0.01?' Diferença sem detalhamento por PO: '+money(result.unclassified)+'. A ação e a liquidação por NL não podem ser comprovadas para esse valor.':'')+(result.excess>0.01?' Atenção: POs excedem o controle de um ou mais contratos em '+money(result.excess)+'; valores originais preservados.':'')+(result.invalid||result.missingSchema||result.ambiguous?' POs sem detalhe válido ou com vínculo ambíguo foram excluídas da classificação por ação.':'');
+  note.textContent='Fonte: ordem_de_compra, PAG = CONTRATO · '+num(result.poCount)+' PO(s) · Total das POs: '+money(result.sourceTotal)+' · Total do controle financeiro: '+money(result.control)+'.'+(result.unclassified>0.01?' Atenção: cobertura da fonte de POs inferior ao controle em '+money(result.unclassified)+' em um ou mais contratos. Necessário completar ou conciliar a lista de POs; nenhuma ação foi presumida.':'')+(result.excess>0.01?' POs excedem o controle de um ou mais contratos em '+money(result.excess)+'.':'')+(result.adjustedNl?' '+num(result.adjustedNl)+' PO(s) com NL fora dos limites do empenho; percentual visual limitado entre 0% e 100%, sem excluir o empenho.':'')+(result.invalid||result.missingSchema||result.ambiguous||result.missingAction?' Atenção: existem POs com dados inconsistentes; conferir a fonte. Total representado: '+money(result.linked)+'.':'');
   if(!result.rows.length||!window.Plotly){
     el.__cabwActionItems=null; el.__cabwActionWidth=0;
     if(window.Plotly&&el.data)Plotly.purge(el);
