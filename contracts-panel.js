@@ -186,11 +186,11 @@ function contractPurchaseOrders(r){
 function contractPoBalance(r){return contractPurchaseOrders(r).reduce((sum,p)=>sum+Number(p.saldoUsd||0),0);}
 function poRowsForContracts(rows){const arr=[]; rows.forEach(r=>{contractPurchaseOrders(r).forEach(p=>arr.push(Object.assign({contrato:r.contrato,numeroContrato:r.numero},p)));}); return arr.sort((a,b)=>poDateValue(b.data).localeCompare(poDateValue(a.data)));}
 
-// Execucao por acao: somente POs vinculadas aos contratos do recorte.
+// Execucao por acao: POs vinculadas pelo PAG e residuo historico estimado, sem atribuir acao ou liquidacao.
 function contractActionExecution(rows){
   const normalize=v=>String(v??'').trim().replace(/^(\d+)\.0+$/,'$1');
   const grouped=new Map(),seenContracts=new Set(),seenPo=new Set();
-  let missingSchema=0,invalid=0,ambiguous=0,missingAction=0,unclassified=0,excess=0,control=0,linked=0,sourceTotal=0,poCount=0,adjustedNl=0;
+  let missingSchema=0,invalid=0,ambiguous=0,missingAction=0,unclassified=0,historical=0,excess=0,control=0,linked=0,sourceTotal=0,poCount=0,adjustedNl=0;
   for(const r of rows){
     const id=normalize(r.contrato);
     if(!id||seenContracts.has(id))continue;
@@ -222,12 +222,20 @@ function contractActionExecution(rows){
     if(Number.isFinite(expected)&&expected>=0){
       control+=expected;
       const delta=expected-subtotal;
-      if(delta>0.01)unclassified+=delta;
+      if(delta>0.01){
+        const signed=parseIsoDate(r.dataAssinatura)||parseIsoDate(r.dataInicio);
+        const sourceYear=Number(root.meta?.execucaoPorAcaoAnoMinPO);
+        // Only infer pre-2022 for contracts already in existence before the available PO coverage.
+        if(signed&&signed.getFullYear()<2022&&sourceYear===2022){
+          historical+=delta;
+        }else{unclassified+=delta;}
+      }
       if(delta< -0.01)excess-=delta;
     }
   }
-  const result=Array.from(grouped.values()).map(x=>({...x,open:Math.max(0,x.committed-x.paid)})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
-  return {rows:result,missingSchema,invalid,ambiguous,missingAction,unclassified,excess,control,linked,sourceTotal,poCount,adjustedNl};
+  if(historical>0.01)grouped.set('__historical_pre2022',{label:'Empenhos anteriores a 2022',rawLabel:true,committed:historical,paid:0,unknown:historical});
+  const result=Array.from(grouped.values()).map(x=>({...x,open:Math.max(0,x.committed-x.paid-x.unknown)})).sort((a,b)=>b.committed-a.committed||a.label.localeCompare(b.label,'pt-BR'));
+  return {rows:result,missingSchema,invalid,ambiguous,missingAction,unclassified,historical,excess,control,linked,sourceTotal,poCount,adjustedNl};
 }
 function contractRpExecution(rows,source){
   const data=source?.rpEvolution;
@@ -265,7 +273,7 @@ function contractActionFigure(items,width,kind){
     {name:kind==='rp'?'Saldo de RP':'Empenhado e não liquidado',short:kind==='rp'?'Saldo RP':'Não liquidado',key:'open',color:'#2878b8',ink:'#12568b',inside:'#ffffff'},
     {name:kind==='rp'?'Liquidado no exercício':'Liquidado e pago',short:'Liquidado',key:'paid',color:'#73b9e6',ink:'#17496a',inside:'#153b58'}
   ];
-  if(items.some(x=>x.unknown>0)){series.push({name:'Execução sem detalhamento por PO',short:'Sem detalhe',key:'unknown',color:'#94a3b8',ink:'#475569',inside:'#13233f'});margin.t+=compact?26:24;}
+  if(items.some(x=>x.unknown>0)){series.push({name:'Histórico anterior a 2022',short:'Histórico',key:'unknown',color:'#94a3b8',ink:'#475569',inside:'#13233f'});margin.t+=compact?26:24;}
   const traces=series.map(s=>({type:'bar',orientation:'h',name:s.name,y,x:items.map(x=>pct(x[s.key],x.committed)),width:0.25,customdata:items.map((x,i)=>[labels[i],money(x[s.key]),money(x.committed),format(pct(x[s.key],x.committed))]),marker:{color:s.color},hovertemplate:'%{customdata[0]}<br>'+s.name+': %{customdata[1]}<br>Total empenhado: %{customdata[2]}<br>Participação: %{customdata[3]}<extra></extra>'}));
   const annotations=[];
   function label(text,x,y,xanchor,color,size){
@@ -298,12 +306,12 @@ function drawContractActionChart(rows,cat){
   if(!section){
     const anchor=$('#contractsValueChart')?.closest('.contracts-table-card');
     if(!anchor)return;
-    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos das POs vinculadas pelo PAG dos contratos filtrados, por ação orçamentária</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
+    anchor.insertAdjacentHTML('afterend','<section id="contractActionExecutionSection" class="contracts-table-card" style="min-width:0;max-width:100%" aria-label="Execução por ação orçamentária"><div class="contracts-table-toolbar" style="flex-direction:column;align-items:flex-start;gap:6px"><h2 style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Execução por ação orçamentária</h2><span style="min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere">Empenhos vinculados pelo PAG, por ação orçamentária, e valores históricos anteriores a 2022</span></div><div id="contractActionExecutionChart" style="width:100%;max-width:100%;min-width:0;min-height:220px"></div><p id="contractActionExecutionNote" style="margin:8px 16px 12px;color:#52647d;font-size:12px"></p></section>');
     section=$('#contractActionExecutionSection');
   }
   const el=$('#contractActionExecutionChart'),note=$('#contractActionExecutionNote');
   const result=contractActionExecution(rows);
-  note.textContent='Fonte: ordem_de_compra, PAG = CONTRATO · '+num(result.poCount)+' PO(s) · Total das POs: '+money(result.sourceTotal)+' · Total do controle financeiro: '+money(result.control)+'.'+(result.unclassified>0.01?' Atenção: cobertura da fonte de POs inferior ao controle em '+money(result.unclassified)+' em um ou mais contratos. Necessário completar ou conciliar a lista de POs; nenhuma ação foi presumida.':'')+(result.excess>0.01?' POs excedem o controle de um ou mais contratos em '+money(result.excess)+'.':'')+(result.adjustedNl?' '+num(result.adjustedNl)+' PO(s) com NL fora dos limites do empenho; percentual visual limitado entre 0% e 100%, sem excluir o empenho.':'')+(result.invalid||result.missingSchema||result.ambiguous||result.missingAction?' Atenção: existem POs com dados inconsistentes; conferir a fonte. Total representado: '+money(result.linked)+'.':'');
+  note.textContent='Fonte: ordem_de_compra, PAG = CONTRATO · '+num(result.poCount)+' PO(s) · Total das POs: '+money(result.sourceTotal)+' · Total do controle financeiro: '+money(result.control)+'.'+(result.historical>0.01?' Empenhos anteriores a 2022: '+money(result.historical)+' (classificação histórica estimada pela diferença entre o controle e as POs disponíveis desde 2022, em contratos assinados antes de 2022; sem comprovação individual de PO, ação, liquidação ou pagamento; não representa saldo a liquidar).':'')+(result.unclassified>0.01?' Atenção: cobertura da fonte de POs inferior ao controle em '+money(result.unclassified)+' em um ou mais contratos. Necessário completar ou conciliar a lista de POs; nenhuma ação foi presumida.':'')+(result.excess>0.01?' POs excedem o controle de um ou mais contratos em '+money(result.excess)+'.':'')+(result.adjustedNl?' '+num(result.adjustedNl)+' PO(s) com NL fora dos limites do empenho; percentual visual limitado entre 0% e 100%, sem excluir o empenho.':'')+(result.invalid||result.missingSchema||result.ambiguous||result.missingAction?' Atenção: existem POs com dados inconsistentes; conferir a fonte. Total representado: '+money(result.linked+result.historical)+'.':'');
   if(!result.rows.length||!window.Plotly){
     el.__cabwActionItems=null; el.__cabwActionWidth=0;
     if(window.Plotly&&el.data)Plotly.purge(el);
