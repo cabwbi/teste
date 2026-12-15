@@ -113,6 +113,56 @@ def split_codes(v: Any) -> list[str]:
     return [x for x in re.split(r"[,;/\s]+", s) if x] if s else []
 
 
+OCCURRENCE_TEXT_COLUMNS = (
+    "OBS", "OBSERVAÇÃO", "OBSERVACAO", "OBSERVAÇÕES", "OBSERVACOES",
+    "OCORRÊNCIA", "OCORRENCIA", "HISTÓRICO", "HISTORICO",
+)
+
+
+def extract_contract_occurrences(
+    hist: list[dict[str, Any]], contract_ids: dict[str, Any], source_name: str
+) -> tuple[dict[str, list[dict[str, Any]]], dict[str, Any]]:
+    """Importa somente a coluna de texto; nunca usa data, número ou usuário como fallback."""
+    if hist and "CONTRATO" not in hist[0]:
+        raise ValueError(f"Coluna CONTRATO ausente em {source_name}.")
+    if hist and not any(norm(name) in hist[0] for name in OCCURRENCE_TEXT_COLUMNS):
+        raise ValueError(f"Coluna OBS/OBSERVACAO ausente em {source_name}.")
+    occurrences: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    valid_hist = linked_hist = with_observation = 0
+    for r in hist:
+        cid = text(get(r, "CONTRATO"))
+        if not cid:
+            continue
+        valid_hist += 1
+        if cid not in contract_ids:
+            continue
+        linked_hist += 1
+        raw_observation = get(r, *OCCURRENCE_TEXT_COLUMNS)
+        if not isinstance(raw_observation, str):
+            raise ValueError(f"Observacao nao textual no contrato {cid} em {source_name}.")
+        observation = raw_observation.strip()
+        with_observation += bool(observation)
+        occurrences[cid].append({
+            "data": iso(get(r, "DATA", "DATA OCORRENCIA", "DT OCORRENCIA")),
+            "observacao": observation,
+            "numero": text(get(r, "NÚMERO", "NUMERO", "NR")),
+            "local": text(get(r, "LOCAL", "CAMINHO")),
+            "usuario": text(get(r, "USUÁRIO", "USUARIO")),
+            "registradoEm": iso(get(r, "REGISTRADO EM", "DATA REGISTRO", "DT REGISTRO")),
+        })
+    return dict(occurrences), {
+        "totalRegistrosValidos": valid_hist,
+        "registrosVinculados": linked_hist,
+        "registrosSemContratoAtual": valid_hist - linked_hist,
+        "contratosComOcorrencias": len(occurrences),
+        "registrosComObservacao": with_observation,
+        "registrosSemObservacao": linked_hist - with_observation,
+        "fonte": source_name,
+        "criterioVinculo": "Coluna CONTRATO de historico_obs correlacionada ao identificador SILOMS dos contratos atuais.",
+        "criterioTexto": "COLUNA_OBS_V1",
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--inputs", type=Path, required=True)
@@ -129,10 +179,8 @@ def main() -> None:
     orders = rows(locate(args.inputs, "ordem_de_compra"), 1)
     signing_rows = rows(locate(args.inputs, "ordem_de_compra_em_assinatura"), 3)
     nl = rows(locate(args.inputs, "NL_requisicao"), 1)
-    try:
-        hist = rows(locate(args.inputs, "historico_obs"), 1)
-    except FileNotFoundError:
-        hist = []
+    hist_path = locate(args.inputs, "historico_obs")
+    hist = rows(hist_path, 1)
 
     om_lookup = dict(credit.get("lookups", {}).get("om", {}))
     project_lookup = dict(credit.get("lookups", {}).get("projetos", {}))
@@ -384,37 +432,9 @@ def main() -> None:
                 "po": item["po"], "fatura": item["fatura"], "valor": item["valor"], "data": item["data"], "requisicao": item["requisicao"]
             })
 
-    # Historico de ocorrencias: primeira coluna e' o contrato.
-    occurrences: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    valid_hist = 0
-    linked_hist = 0
-    for r in hist:
-        if not r:
-            continue
-        first_key = next(iter(r))
-        cid = text(r.get(first_key))
-        if not cid:
-            continue
-        valid_hist += 1
-        if cid not in contract_ids:
-            continue
-        linked_hist += 1
-        observation = text(get(r, "OBSERVAÇÃO", "OBSERVACAO", "OCORRÊNCIA", "OCORRENCIA", "HISTÓRICO", "HISTORICO"))
-        if not observation:
-            # primeiro texto descritivo diferente do contrato
-            for k, v in r.items():
-                val = text(v)
-                if k != first_key and val and not re.fullmatch(r"\d+(?:\.0)?", val):
-                    observation = val
-                    break
-        occurrences[cid].append({
-            "data": iso(get(r, "DATA", "DATA OCORRENCIA", "DT OCORRENCIA")),
-            "observacao": observation,
-            "numero": text(get(r, "NÚMERO", "NUMERO", "NR")),
-            "local": text(get(r, "LOCAL", "CAMINHO")),
-            "usuario": text(get(r, "USUÁRIO", "USUARIO")),
-            "registradoEm": iso(get(r, "REGISTRADO EM", "DATA REGISTRO", "DT REGISTRO")),
-        })
+    # Observacoes dos fiscais: importar texto e data de colunas distintas.
+    occurrences, occurrences_meta = extract_contract_occurrences(hist, contract_ids, hist_path.name)
+    linked_hist = occurrences_meta["registrosVinculados"]
 
     contracts["poDetails"] = dict(po_details)
     contracts["purchaseOrdersByContract"] = dict(po_details)
@@ -423,16 +443,10 @@ def main() -> None:
     contracts["invoiceMonthlyMeta"] = {"currentYear": current_year, "previousYear": current_year - 1}
     contracts["invoiceMonthlyDetailsByContract"] = monthly_details
     contracts["occurrencesByContract"] = dict(occurrences)
-    contracts["occurrencesMeta"] = {
-        "totalRegistrosValidos": valid_hist,
-        "registrosVinculados": linked_hist,
-        "registrosSemContratoAtual": max(0, valid_hist - linked_hist),
-        "contratosComOcorrencias": len(occurrences),
-        "fonte": "historico_obs.xlsx",
-        "criterioVinculo": "Primeira coluna CONTRATO correlacionada com a primeira coluna de controle_financeiro_contratos.xlsx.",
-    }
+    contracts["occurrencesMeta"] = occurrences_meta
     cmeta = contracts.setdefault("meta", {})
-    cmeta["fonteOcorrencias"] = "historico_obs.xlsx"
+    cmeta["fonteOcorrencias"] = hist_path.name
+    cmeta["criterioImportacaoOcorrencias"] = "COLUNA_OBS_V1"
     cmeta["fonteFiscal"] = "controle_financeiro_contratos.xlsx - FISCAL"
     cmeta["fonteExecucaoPorAcao"] = "ordem_de_compra.xlsx - PAG = CONTRATO, AÇÃO e VAL TOT USD da última versão de cada PO; NL_requisicao.xlsx - VALOR PAGO NO PEDIDO por PO"
     cmeta["criterioExecucaoPorAcao"] = "PAG_EXATO_V1"

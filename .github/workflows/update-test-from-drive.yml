@@ -139,9 +139,9 @@ jobs:
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
           # Regerar tambem quando faltam campos novos nos dados publicados.
-          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and d.get("meta",{}).get("criterioExecucaoPorAcao") == "PAG_EXATO_V1" and isinstance(d.get("execucaoPorAcaoAudit"), dict) and all("acao" in p and "liquidadoNlUsd" in p and "pag" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
+          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and d.get("meta",{}).get("criterioExecucaoPorAcao") == "PAG_EXATO_V1" and d.get("meta",{}).get("criterioImportacaoOcorrencias") == "COLUNA_OBS_V1" and isinstance(d.get("execucaoPorAcaoAudit"), dict) and all("acao" in p and "liquidadoNlUsd" in p and "pag" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Reprocessamento necessario para incorporar fiscal e execucao por acao."
+            echo "Reprocessamento necessario para incorporar fiscal, execucao por acao e observacoes dos fiscais."
           elif python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Fontes sem alteracoes; nao gerar nem publicar."
@@ -400,6 +400,14 @@ jobs:
               errors.append('Campo fiscal ausente ou inconsistente nas listas de contratos.')
           if not contracts_obj.get('meta',{}).get('fonteFiscal'):
               errors.append('Origem da coluna FISCAL nao registrada.')
+          occurrences_meta = contracts_obj.get('occurrencesMeta', {})
+          occurrence_rows = [item for items in contracts_obj.get('occurrencesByContract', {}).values() for item in items]
+          if contracts_obj.get('meta', {}).get('criterioImportacaoOcorrencias') != 'COLUNA_OBS_V1' or occurrences_meta.get('criterioTexto') != 'COLUNA_OBS_V1':
+              errors.append('Criterio de importacao da coluna OBS ausente.')
+          if occurrences_meta.get('registrosVinculados') != len(occurrence_rows) or occurrences_meta.get('registrosComObservacao') != sum(bool(item.get('observacao')) for item in occurrence_rows):
+              errors.append('Contagem de observacoes dos fiscais inconsistente.')
+          if any(not isinstance(item.get('observacao'), str) or (item.get('data') and item.get('observacao') in (item['data'], item['data'] + ' 00:00:00')) for item in occurrence_rows):
+              errors.append('Campo de observacao invalido: data usada como texto.')
           if any(float(c.get('totalFaturadoUsd') or 0) > 0 for c in contracts) and not any(liq_map.values()):
               errors.append('Slide 2: contratos faturados mas nenhuma liquidacao vinculada.')
           if any(float(c.get('totalEmpenhadoUsd') or 0) > 0 for c in contracts) and not any(po_map.values()):
