@@ -139,9 +139,9 @@ jobs:
           set -euo pipefail
           python automation/check_source_changes.py /tmp/siscabw-inputs/input_manifest.json .siscabw-source-fingerprint.json | tee /tmp/siscabw-artifacts/source-check.json
           # Regerar tambem quando faltam campos novos nos dados publicados.
-          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and d.get("meta",{}).get("criterioExecucaoPorAcao") == "PAG_EXATO_V1" and d.get("meta",{}).get("criterioImportacaoOcorrencias") == "COLUNA_OBS_V1" and isinstance(d.get("execucaoPorAcaoAudit"), dict) and all("acao" in p and "liquidadoNlUsd" in p and "pag" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
+          if python -c 'import json; from pathlib import Path; s=Path("contracts-data.js").read_text(encoding="utf-8"); d=json.loads(s.split("=",1)[1].strip().rstrip(";")); print(bool(d.get("meta",{}).get("fonteFiscal")) and all("fiscal" in c for c in d.get("records",[])) and d.get("meta",{}).get("criterioExecucaoPorAcao") == "PAG_EXATO_V1" and d.get("meta",{}).get("criterioImportacaoOcorrencias") == "COLUNA_OBS_V1" and d.get("meta",{}).get("criterioPiContrato") == "DIGITO_PI_V1" and isinstance(d.get("execucaoPorAcaoAudit"), dict) and all("acao" in p and "liquidadoNlUsd" in p and "pag" in p for items in d.get("poDetails",{}).values() for p in items))' | grep -qx False; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
-            echo "Reprocessamento necessario para incorporar fiscal, execucao por acao e observacoes dos fiscais."
+            echo "Reprocessamento necessario para incorporar fiscal, execucao por acao, observacoes dos fiscais e PI do credito das POs."
           elif python -c 'import json; print(json.load(open("/tmp/siscabw-artifacts/source-check.json"))["changed"])' | grep -qx False; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Fontes sem alteracoes; nao gerar nem publicar."
@@ -248,7 +248,12 @@ jobs:
           python automation/enrich_primary_data.py \
             --inputs /tmp/siscabw-inputs \
             --repo /tmp/siscabw-candidate \
+            --previous-contracts contracts-data.js \
             | tee /tmp/siscabw-artifacts/enrich-primary-report.json
+
+      - name: Testar filtro de PI dos contratos
+        if: steps.schedule_gate.outputs.run_update == 'true' && steps.source_check.outputs.changed == 'true'
+        run: node automation/test_contract_pi.js /tmp/siscabw-candidate
 
       - name: Regenerar entrada processos e compatibilizacao
         if: steps.schedule_gate.outputs.run_update == 'true' && steps.source_check.outputs.changed == 'true'
@@ -408,6 +413,15 @@ jobs:
               errors.append('Contagem de observacoes dos fiscais inconsistente.')
           if any(not isinstance(item.get('observacao'), str) or (item.get('data') and item.get('observacao') in (item['data'], item['data'] + ' 00:00:00')) for item in occurrence_rows):
               errors.append('Campo de observacao invalido: data usada como texto.')
+          pi_lookup = contracts_obj.get('piCreditLookup', {})
+          pi_coverage = contracts_obj.get('piCoverage', {})
+          pi_pos = [p for items in po_map.values() for p in items]
+          if contracts_obj.get('meta', {}).get('criterioPiContrato') != 'DIGITO_PI_V1' or not isinstance(pi_lookup, dict):
+              errors.append('Criterio de vinculacao PI por digito ausente.')
+          elif any(not isinstance(p.get('digito'), str) or not isinstance(p.get('planoInterno'), str) or p.get('planoInterno') != pi_lookup.get(p.get('digito'), '') for p in pi_pos):
+              errors.append('PI da PO divergente do digito de credito.')
+          if pi_coverage.get('posComPi') != sum(bool(p.get('planoInterno')) for p in pi_pos) or pi_coverage.get('posSemPi') != sum(not p.get('planoInterno') for p in pi_pos):
+              errors.append('Contagem de POs por cobertura de PI inconsistente.')
           if any(float(c.get('totalFaturadoUsd') or 0) > 0 for c in contracts) and not any(liq_map.values()):
               errors.append('Slide 2: contratos faturados mas nenhuma liquidacao vinculada.')
           if any(float(c.get('totalEmpenhadoUsd') or 0) > 0 for c in contracts) and not any(po_map.values()):

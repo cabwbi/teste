@@ -167,6 +167,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--inputs", type=Path, required=True)
     ap.add_argument("--repo", type=Path, required=True)
+    ap.add_argument("--previous-contracts", type=Path, help="Base publicada para preservar PIs historicos confirmados")
     args = ap.parse_args()
 
     repo = args.repo
@@ -186,6 +187,24 @@ def main() -> None:
     project_lookup = dict(credit.get("lookups", {}).get("projetos", {}))
     digits = credit.get("digits", [])
     digit_by_code = {text(x.get("digito")): x for x in digits if text(x.get("digito"))}
+    # PI pertence ao credito (digito), nao ao projeto ou a acao da PO.
+    # Preservar digitos historicos ja identificados; a fonte atual sempre prevalece.
+    pi_by_digit: dict[str, str] = {}
+    if args.previous_contracts and args.previous_contracts.is_file():
+        previous_contracts = load_js(args.previous_contracts, "window.CABW_CONTRACTS_DATA = ")
+        if previous_contracts.get("meta", {}).get("criterioPiContrato") == "DIGITO_PI_V1":
+            pi_by_digit = {k: v for k, v in previous_contracts.get("piCreditLookup", {}).items()
+                           if isinstance(k, str) and isinstance(v, str) and re.match(r"^\d{2}", k)}
+    current_pi_by_digit = {}
+    for digit in digits:
+        code = text(digit.get("digito")).upper()
+        if not re.match(r"^\d{2}", code):
+            continue
+        pi = text(digit.get("planoInterno"))
+        if code in current_pi_by_digit and current_pi_by_digit[code] != pi:
+            raise ValueError(f"PIs divergentes para o digito {code}")
+        current_pi_by_digit[code] = pi
+    pi_by_digit.update(current_pi_by_digit)
 
     req_by_po: dict[str, list[dict[str, Any]]] = defaultdict(list)
     req_by_id: dict[str, dict[str, Any]] = {}
@@ -370,7 +389,10 @@ def main() -> None:
             if direct:
                 codes = [direct]
         labels = [om_lookup.get(c, c) for c in codes]
+        digit_code = text(get(r, "DÍGITO", "DIGITO")).upper()
         po_details[contract_id].append({
+            "digito": digit_code,
+            "planoInterno": pi_by_digit.get(digit_code, ""),
             "po": po,
             "data": iso(get(r, "DATA")),
             "fornecedor": " - ".join(v for v in [text(get(r, "FORNECEDOR")), text(get(r, "NOME FORNECEDOR"))] if v),
@@ -438,6 +460,12 @@ def main() -> None:
 
     contracts["poDetails"] = dict(po_details)
     contracts["purchaseOrdersByContract"] = dict(po_details)
+    contracts["piCreditLookup"] = pi_by_digit
+    contracts["piCoverage"] = {
+        "posComPi": sum(bool(p["planoInterno"]) for items in po_details.values() for p in items),
+        "posSemPi": sum(not p["planoInterno"] for items in po_details.values() for p in items),
+        "digitosFonteAtual": len(current_pi_by_digit),
+    }
     contracts["liquidationDetailsByContract"] = dict(liquidation)
     contracts["invoiceMonthlyByContract"] = monthly
     contracts["invoiceMonthlyMeta"] = {"currentYear": current_year, "previousYear": current_year - 1}
@@ -447,6 +475,8 @@ def main() -> None:
     cmeta = contracts.setdefault("meta", {})
     cmeta["fonteOcorrencias"] = hist_path.name
     cmeta["criterioImportacaoOcorrencias"] = "COLUNA_OBS_V1"
+    cmeta["criterioPiContrato"] = "DIGITO_PI_V1"
+    cmeta["fontePiContrato"] = "ordem_de_compra (DIGITO) x digitos (PLANO INTERNO); historico confirmado preservado"
     cmeta["fonteFiscal"] = "controle_financeiro_contratos.xlsx - FISCAL"
     cmeta["fonteExecucaoPorAcao"] = "ordem_de_compra.xlsx - PAG = CONTRATO, AÇÃO e VAL TOT USD da última versão de cada PO; NL_requisicao.xlsx - VALOR PAGO NO PEDIDO por PO"
     cmeta["criterioExecucaoPorAcao"] = "PAG_EXATO_V1"
