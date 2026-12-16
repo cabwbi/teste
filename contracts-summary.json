@@ -1,32 +1,32 @@
 {
-  "total": 137,
+  "total": 138,
   "counts": {
-    "administrativos": 31,
+    "administrativos": 32,
     "finalisticos": 53,
     "fms": 53
   },
   "totals": {
-    "valorContrato": 1117010540.51,
-    "totalEmpenhadoUsd": 663709207.42,
-    "totalFaturadoUsd": 581589267.59
+    "valorContrato": 1117037611.43,
+    "totalEmpenhadoUsd": 672033100.93,
+    "totalFaturadoUsd": 581592798.29
   },
   "byCategory": {
     "administrativos": {
-      "count": 31,
-      "valorContrato": 4126836.21,
+      "count": 32,
+      "valorContrato": 4153907.13,
       "totalEmpenhadoUsd": 2214289.32,
-      "totalFaturadoUsd": 1125949.25
+      "totalFaturadoUsd": 1132842.92
     },
     "finalisticos": {
       "count": 53,
       "valorContrato": 631012931.37,
       "totalEmpenhadoUsd": 254680807.7,
-      "totalFaturadoUsd": 194972429.39
+      "totalFaturadoUsd": 194969066.42
     },
     "fms": {
       "count": 53,
       "valorContrato": 481870772.93,
-      "totalEmpenhadoUsd": 406814110.4,
+      "totalEmpenhadoUsd": 415138003.91,
       "totalFaturadoUsd": 385490888.95
     }
   }
