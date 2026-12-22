@@ -643,6 +643,10 @@ function accountabilityNavigationScript(){return `<script>
   const prev=document.getElementById('slidePrev');
   const next=document.getElementById('slideNext');
   const jump=document.getElementById('contractJump');
+  const reportBody=document.getElementById('accountabilitySlideArea');
+  // Fonte unica da navegacao: indice do slide ativo na ordem renderizada.
+  const firstSlideByContract=new Map();
+  slides.forEach((slide,index)=>{if(String(slide.dataset.slidePart)==='1')firstSlideByContract.set(String(slide.dataset.contractIndex),index);});
   let current=0;
   let boundaryLockUntil=0;
   let wheelAccumulated=0;
@@ -650,7 +654,7 @@ function accountabilityNavigationScript(){return `<script>
   let wheelResetTimer=0;
   function interactiveTarget(target){return !!(target&&target.closest&&target.closest('button,input,select,textarea,[contenteditable="true"]'));}
   function show(index){
-    if(!slides.length)return false;
+    if(!slides.length){if(prev)prev.disabled=true;if(next)next.disabled=true;return false;}
     const requested=Number(index); if(!Number.isFinite(requested))return false;
     const target=Math.max(0,Math.min(Math.trunc(requested),slides.length-1));
     const changed=target!==current||!slides[target].classList.contains('is-active');
@@ -668,30 +672,32 @@ function accountabilityNavigationScript(){return `<script>
     if(changed)window.scrollTo({top:0,left:0,behavior:'auto'});
     return changed;
   }
-  function selectedSlide(){
-    const visible=slides.findIndex(slide=>slide.classList.contains('is-active'));
-    const active=visible>=0?visible:current;
-    const selected=jump?String(jump.value):'';
-    if(selected!==''&&String(slides[active]?.dataset.contractIndex)!==selected){
-      const first=slides.findIndex(slide=>String(slide.dataset.contractIndex)===selected&&String(slide.dataset.slidePart)==='1');
-      if(first>=0)return first;
-    }
-    return active;
-  }
-  window.accountabilityPrev=()=>show(selectedSlide()-1);
-  window.accountabilityNext=()=>show(selectedSlide()+1);
+  window.accountabilityPrev=()=>show(current-1);
+  window.accountabilityNext=()=>show(current+1);
   window.accountabilityJump=value=>{
-    const target=slides.findIndex(slide=>String(slide.dataset.contractIndex)===String(value)&&String(slide.dataset.slidePart)==='1');
-    if(target>=0)show(target);
+    const target=firstSlideByContract.get(String(value));
+    if(target===undefined)return false;
+    show(target);
+    return true;
   };
-  if(jump){jump.addEventListener('input',()=>window.accountabilityJump(jump.value));jump.addEventListener('change',()=>window.accountabilityJump(jump.value));}
+  if(jump)jump.addEventListener('change',()=>{
+    // Somente uma selecao confirmada altera o contrato. Retirar o foco
+    // evita que ArrowRight/ArrowLeft mudem a opcao nativa do select.
+    if(window.accountabilityJump(jump.value)){
+      if(reportBody)reportBody.focus({preventScroll:true});
+      else jump.blur();
+    }
+  });
   if(prev)prev.addEventListener('click',()=>window.accountabilityPrev());
   if(next)next.addEventListener('click',()=>window.accountabilityNext());
   window.accountabilityPrint=()=>{document.documentElement.classList.add('accountability-printing');requestAnimationFrame(()=>requestAnimationFrame(()=>window.print()));};
   window.addEventListener('afterprint',()=>document.documentElement.classList.remove('accountability-printing'));
   window.accountabilityFilterOm=button=>{const history=button&&button.closest('.month-history');const slide=button&&button.closest('.contract-slide');if(!history||!slide)return;const selected=button.dataset.om;history.querySelectorAll('.month-om-button').forEach(item=>{const active=item===button;item.classList.toggle('is-active',active);item.setAttribute('aria-pressed',active?'true':'false');});slide.querySelectorAll('.month-history-view').forEach(view=>{view.hidden=view.dataset.omView!==selected;});slide.querySelectorAll('.accountability-detail-view').forEach(view=>{view.hidden=view.dataset.omDetail!==selected;});};
   document.addEventListener('keydown',event=>{
-    if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||interactiveTarget(event.target))return;
+    if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey)return;
+    const onNavButton=event.target===prev||event.target===next;
+    if(interactiveTarget(event.target)&&!onNavButton)return;
+    if(onNavButton&&(event.key===' '||event.key==='Enter'))return;
     const forward=event.key==='ArrowRight'||event.key==='ArrowDown'||event.key==='PageDown'||event.key===' ';
     const backward=event.key==='ArrowLeft'||event.key==='ArrowUp'||event.key==='PageUp';
     if(!forward&&!backward)return;
@@ -721,8 +727,8 @@ function accountabilityNavigationScript(){return `<script>
 function accountabilityReportHtml(rows,title,updated){
   rows=sortAccountabilityRows(rows);
   const options=accountabilityDropdownOptions(rows);
-  const controls='<div class="report-controls"><button id="slidePrev" type="button">Página anterior</button><span class="slide-position" id="slidePosition"></span><button class="primary" id="slideNext" type="button">Próxima página</button><select id="contractJump" aria-label="Ir para contrato por fiscal, empresa e início da vigência">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
-  return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prestação de contas - '+esc(title)+'</title>'+accountabilityStyles()+occurrenceAccessibilityStyles()+'</head><body><header class="report-head"><div><h1>Consolidação para prestação de contas — '+esc(title)+'</h1><p>'+num(rows.length)+' contrato(s) · dados atualizados em '+esc(updated)+'</p></div>'+controls+'</header><main class="report-body">'+(rows.map(accountabilityContractHtml).join('')||'<p>Nenhum contrato encontrado nesta categoria.</p>')+'</main>'+accountabilityNavigationScript()+'</body></html>';
+  const controls='<div class="report-controls"><button id="slidePrev" type="button">Página anterior</button><span class="slide-position" id="slidePosition" aria-live="polite"></span><button class="primary" id="slideNext" type="button">Próxima página</button><select id="contractJump" aria-label="Ir para contrato por fiscal, empresa e início da vigência">'+options+'</select><button type="button" onclick="accountabilityPrint()">Imprimir / salvar PDF</button></div>';
+  return '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Prestação de contas - '+esc(title)+'</title>'+accountabilityStyles()+occurrenceAccessibilityStyles()+'</head><body><header class="report-head"><div><h1>Consolidação para prestação de contas — '+esc(title)+'</h1><p>'+num(rows.length)+' contrato(s) · dados atualizados em '+esc(updated)+'</p></div>'+controls+'</header><main class="report-body" id="accountabilitySlideArea" tabindex="-1">'+(rows.map(accountabilityContractHtml).join('')||'<p>Nenhum contrato encontrado nesta categoria.</p>')+'</main>'+accountabilityNavigationScript()+'</body></html>';
 }
 function generateAccountabilityReport(){
   const cat=document.body.getAttribute('data-contract-category'); const rows=sortAccountabilityRows(accountabilityRowsForCategory(cat),cat); const title=$('#contract-section-title')?.textContent?.trim()||'Contratos';
