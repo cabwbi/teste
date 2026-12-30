@@ -8,14 +8,14 @@
   "totals": {
     "valorContrato": 1089547174.77,
     "totalEmpenhadoUsd": 671613688.78,
-    "totalFaturadoUsd": 580075793.15
+    "totalFaturadoUsd": 580067043.15
   },
   "byCategory": {
     "administrativos": {
       "count": 34,
       "valorContrato": 4180512.63,
       "totalEmpenhadoUsd": 2256085.0,
-      "totalFaturadoUsd": 1343899.43
+      "totalFaturadoUsd": 1335149.43
     },
     "finalisticos": {
       "count": 54,

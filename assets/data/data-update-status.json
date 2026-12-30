@@ -1,239 +1,239 @@
 {
-  "geradoEm": "2026-12-30 08:44:20",
+  "geradoEm": "2026-12-30 17:53:31",
   "fusoHorarioExibicao": "America/New_York",
   "paineis": {
     "entrada": [
       {
         "arquivo": "NL_requisicao.XLS",
-        "atualizadoEm": "2026-12-30T05:39:52.403Z"
+        "atualizadoEm": "2026-12-30T17:47:26.135Z"
       },
       {
         "arquivo": "ordem_de_compra_em_assinatura.XLS",
-        "atualizadoEm": "2026-12-30T05:40:09.481Z"
+        "atualizadoEm": "2026-12-30T17:48:38.823Z"
       },
       {
         "arquivo": "controle_financeiro_contratos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:10.812Z"
+        "atualizadoEm": "2026-12-30T17:37:57.092Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       },
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "historico_obs.XLS",
-        "atualizadoEm": "2026-12-30T05:39:29.992Z"
+        "atualizadoEm": "2026-12-30T17:46:16.766Z"
       },
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "volumes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:48.204Z"
+        "atualizadoEm": "2026-12-30T17:53:31.761Z"
       }
     ],
     "contratos": [
       {
         "arquivo": "controle_financeiro_contratos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:10.812Z"
+        "atualizadoEm": "2026-12-30T17:37:57.092Z"
       },
       {
         "arquivo": "historico_obs.XLS",
-        "atualizadoEm": "2026-12-30T05:39:29.992Z"
+        "atualizadoEm": "2026-12-30T17:46:16.766Z"
       },
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "NL_requisicao.XLS",
-        "atualizadoEm": "2026-12-30T05:39:52.403Z"
+        "atualizadoEm": "2026-12-30T17:47:26.135Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       }
     ],
     "credito": [
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "ordem_de_compra_em_assinatura.XLS",
-        "atualizadoEm": "2026-12-30T05:40:09.481Z"
+        "atualizadoEm": "2026-12-30T17:48:38.823Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "NL_requisicao.XLS",
-        "atualizadoEm": "2026-12-30T05:39:52.403Z"
+        "atualizadoEm": "2026-12-30T17:47:26.135Z"
       }
     ],
     "compatibilizacao": [
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       }
     ],
     "processos": [
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       },
       {
         "arquivo": "controle_financeiro_contratos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:10.812Z"
+        "atualizadoEm": "2026-12-30T17:37:57.092Z"
       },
       {
         "arquivo": "historico_obs.XLS",
-        "atualizadoEm": "2026-12-30T05:39:29.992Z"
+        "atualizadoEm": "2026-12-30T17:46:16.766Z"
       }
     ],
     "governanca": [
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       },
       {
         "arquivo": "NL_requisicao.XLS",
-        "atualizadoEm": "2026-12-30T05:39:52.403Z"
+        "atualizadoEm": "2026-12-30T17:47:26.135Z"
       },
       {
         "arquivo": "controle_financeiro_contratos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:10.812Z"
+        "atualizadoEm": "2026-12-30T17:37:57.092Z"
       }
     ],
     "rp": [
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "NL_requisicao.XLS",
-        "atualizadoEm": "2026-12-30T05:39:52.403Z"
+        "atualizadoEm": "2026-12-30T17:47:26.135Z"
       },
       {
         "arquivo": "requisicoes.XLS",
-        "atualizadoEm": "2026-12-30T05:41:11.775Z"
+        "atualizadoEm": "2026-12-30T17:52:13.217Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "controle_financeiro_contratos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:10.812Z"
+        "atualizadoEm": "2026-12-30T17:37:57.092Z"
       }
     ],
     "suprimento": [
       {
         "arquivo": "ordem_de_compra.XLS",
-        "atualizadoEm": "2026-12-30T05:40:07.868Z"
+        "atualizadoEm": "2026-12-30T17:48:36.272Z"
       },
       {
         "arquivo": "digitos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:20.742Z"
+        "atualizadoEm": "2026-12-30T17:38:06.969Z"
       },
       {
         "arquivo": "descricao_OM.XLS",
-        "atualizadoEm": "2026-12-30T08:44:12.401Z"
+        "atualizadoEm": "2026-12-30T17:37:58.464Z"
       },
       {
         "arquivo": "descricao_projetos.XLS",
-        "atualizadoEm": "2026-12-30T08:44:13.672Z"
+        "atualizadoEm": "2026-12-30T17:38:01.914Z"
       }
     ]
   },
   "processosResumo": {
     "materiais2026": {
       "ano": 2026,
-      "requisicoes": 1033,
-      "valorEmpenhadoUsd": 27268067.2
+      "requisicoes": 1038,
+      "valorEmpenhadoUsd": 28227164.08
     },
     "reparos2026": {
       "ano": 2026,
       "requisicoes": 76,
       "valorEmpenhadoUsd": 704898.86
     },
-    "totalEscopo": 4715,
+    "totalEscopo": 4722,
     "reparosCompraerExpedidos": 73,
     "outrosReparosExpedidos": 73
   },
   "pagamentosResumo": {
     "ano": 2026,
-    "quantidadeNlPagamento": 3759,
-    "valorNlPagamentoUsd": 179325877.36,
+    "quantidadeNlPagamento": 3772,
+    "valorNlPagamentoUsd": 179327423.08,
     "empresasPagas": 258,
     "empresasPagasElegiveis": 129,
     "maiorPagamentoUltimos30Dias": {
@@ -247,9 +247,9 @@
     "criterioEmpresasElegiveis": "Fornecedor vinculado a contrato ou a requisição com CERTAME SILOMS preenchido."
   },
   "excelMaisRecente": {
-    "arquivo": "digitos.xls",
-    "modificadoEmDrive": "2026-12-30T08:44:20.742Z",
+    "arquivo": "volumes.XLS",
+    "modificadoEmDrive": "2026-12-30T17:53:31.761Z",
     "observacao": "Data de ultima modificacao no Google Drive; nao necessariamente criacao original do Excel"
   },
-  "geradoEmUTC": "2026-12-30T08:46:25.166439+00:00"
+  "geradoEmUTC": "2026-12-30T18:54:52.788586+00:00"
 }
