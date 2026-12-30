@@ -7,26 +7,26 @@
   },
   "totals": {
     "valorContrato": 1089547174.77,
-    "totalEmpenhadoUsd": 671430041.31,
-    "totalFaturadoUsd": 580072430.18
+    "totalEmpenhadoUsd": 671613688.78,
+    "totalFaturadoUsd": 580075793.15
   },
   "byCategory": {
     "administrativos": {
       "count": 34,
       "valorContrato": 4180512.63,
-      "totalEmpenhadoUsd": 2246303.08,
+      "totalEmpenhadoUsd": 2256085.0,
       "totalFaturadoUsd": 1343899.43
     },
     "finalisticos": {
       "count": 54,
       "valorContrato": 603495889.21,
       "totalEmpenhadoUsd": 253539703.06,
-      "totalFaturadoUsd": 193237641.8
+      "totalFaturadoUsd": 193241004.77
     },
     "fms": {
       "count": 53,
       "valorContrato": 481870772.93,
-      "totalEmpenhadoUsd": 415644035.17,
+      "totalEmpenhadoUsd": 415817900.72,
       "totalFaturadoUsd": 385490888.95
     }
   }
